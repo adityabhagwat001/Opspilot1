@@ -170,6 +170,9 @@ export const CompanyManagementPage: React.FC<CompanyManagementPageProps> = ({ cu
       const res = await api.switchWorkspace(workspaceId);
       if (res.access_token) {
         localStorage.setItem('opspilot_token', res.access_token);
+        localStorage.removeItem('opspilot_active_chat_id');
+        localStorage.removeItem('opspilot_new_chat_requested');
+        localStorage.removeItem('opspilot_chat_owner');
         window.location.reload();
       }
     } catch (err: any) {

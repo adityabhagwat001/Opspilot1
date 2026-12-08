@@ -160,7 +160,7 @@ async def reject_request(
     if not req:
         raise HTTPException(status_code=404, detail="Approval request not found or unauthorized.")
 
-    if user.role != "admin" and req.requesting_user_id != user.id:
+    if member.role != "admin" and req.requesting_user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Action forbidden: Operator cannot reject requests as an administrator."

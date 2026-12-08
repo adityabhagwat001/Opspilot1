@@ -36,6 +36,7 @@ class User(Base):
     account_type: Mapped[str] = mapped_column(String(20), default="individual")  # individual, company
     account_status: Mapped[str] = mapped_column(String(30), default="active")  # active, inactive, suspended
     company_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=1)
     last_login_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
@@ -87,10 +88,16 @@ class IntegrationConnection(Base):
 
     @property
     def details(self) -> Dict[str, Any]:
+        from app.core.encryption import decrypt_dict_secrets
         try:
-            return json.loads(self.details_json or "{}")
+            raw = json.loads(self.details_json or "{}")
+            return decrypt_dict_secrets(raw) if isinstance(raw, dict) else {}
         except Exception:
             return {}
+
+    def set_details(self, data: Dict[str, Any]) -> None:
+        from app.core.encryption import encrypt_dict_secrets
+        self.details_json = json.dumps(encrypt_dict_secrets(data))
 
     @property
     def account_login(self) -> Optional[str]:
@@ -435,4 +442,13 @@ class InAppNotification(Base):
     @reference_id.setter
     def reference_id(self, value: Optional[str]):
         self.link = value
+
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
 

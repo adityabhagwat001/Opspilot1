@@ -91,19 +91,29 @@ export const ChatPage: React.FC = () => {
       .catch(() => setCurrentUser(null));
   }, []);
 
-  // Fetch all conversations from backend
+  // Fetch all conversations from backend and reconcile stale localStorage IDs
   const loadConversations = useCallback(async (selectId?: string) => {
     setIsLoadingConvs(true);
     try {
       const convs = await api.getConversations();
       setConversations(convs);
 
-      // If a selectId was requested, select it
       if (selectId) {
         setActiveConvId(selectId);
         localStorage.setItem('opspilot_active_chat_id', selectId);
-      } else if (convs.length > 0 && !activeConvId && !localStorage.getItem('opspilot_new_chat_requested')) {
-        // Auto-select most recent conversation
+        return;
+      }
+
+      const storedId = localStorage.getItem('opspilot_active_chat_id');
+      const storedIsValid = storedId ? convs.some((c) => c.id === storedId) : false;
+
+      if (storedId && !storedIsValid) {
+        // Stale or unauthorized conversation ID from another user/org/deleted session
+        localStorage.removeItem('opspilot_active_chat_id');
+        setActiveConvId(null);
+      }
+
+      if ((!storedId || !storedIsValid) && convs.length > 0 && !localStorage.getItem('opspilot_new_chat_requested')) {
         const latestId = convs[0].id;
         setActiveConvId(latestId);
         localStorage.setItem('opspilot_active_chat_id', latestId);
@@ -113,7 +123,7 @@ export const ChatPage: React.FC = () => {
     } finally {
       setIsLoadingConvs(false);
     }
-  }, [activeConvId]);
+  }, []);
 
   useEffect(() => {
     void loadConversations();
@@ -149,16 +159,43 @@ export const ChatPage: React.FC = () => {
       })
       .catch((err) => {
         if (!isCurrent) return;
+        const status = err?.response?.status;
         console.error('Failed to load messages for conversation:', err);
-        setMessages([
-          INITIAL_WELCOME,
-          {
-            id: 'err-load',
-            role: 'assistant',
-            content: '**Notice:** Could not load full history for this session. You can continue sending messages or start a New Chat.',
-            timestamp: new Date().toISOString()
-          }
-        ]);
+        if (status === 404 || status === 403) {
+          // Clear stale/unauthorized conversation ID so the user can start fresh cleanly
+          localStorage.removeItem('opspilot_active_chat_id');
+          setActiveConvId(null);
+          setMessages([
+            INITIAL_WELCOME,
+            {
+              id: 'err-stale-conv',
+              role: 'assistant',
+              content: '**Notice:** Your previous conversation session is unavailable or belongs to another workspace. A new authorized conversation will be created automatically when you send your next message.',
+              timestamp: new Date().toISOString()
+            }
+          ]);
+        } else if (status === 401) {
+          localStorage.removeItem('opspilot_token');
+          localStorage.removeItem('opspilot_active_chat_id');
+          setMessages([
+            {
+              id: 'err-auth-expired',
+              role: 'assistant',
+              content: '**Session Expired:** Please sign in again to continue.',
+              timestamp: new Date().toISOString()
+            }
+          ]);
+        } else {
+          setMessages([
+            INITIAL_WELCOME,
+            {
+              id: 'err-load',
+              role: 'assistant',
+              content: '**Notice:** Temporarily unable to load conversation history from the server. Please refresh or click New Chat to try again.',
+              timestamp: new Date().toISOString()
+            }
+          ]);
+        }
       })
       .finally(() => {
         if (isCurrent) setIsLoadingMessages(false);
@@ -278,10 +315,21 @@ export const ChatPage: React.FC = () => {
       setMessages((prev) => [...prev, asstMsg]);
     } catch (err: any) {
       console.error('Chat error:', err);
+      const status = err?.response?.status;
+      let detail = err?.response?.data?.detail || err.message || 'Failed to communicate with agent service.';
+      if (status === 404) {
+        // Stale or inaccessible conversation ID: clear it and preserve unsent input for safe manual retry
+        localStorage.removeItem('opspilot_active_chat_id');
+        setActiveConvId(null);
+        setInput(textToSend);
+        detail = 'Previous conversation was unavailable or unauthorized and has been cleared. Your message is preserved in the input box—click Send to start a new conversation.';
+      } else if (status === 401) {
+        detail = 'Your authentication session has expired. Please sign in again.';
+      }
       const errMsg: ChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
-        content: `**Error:** ${err?.response?.data?.detail || err.message || 'Failed to communicate with agent service.'}`,
+        content: `**Error:** ${detail}`,
         timestamp: new Date().toISOString()
       };
       setMessages((prev) => [...prev, errMsg]);
@@ -307,6 +355,10 @@ export const ChatPage: React.FC = () => {
   const handleInlineApprove = async (approvalId: string) => {
     try {
       const res = await api.approveAction(approvalId);
+      const isFailed =
+        res?.status === 'FAILED' ||
+        res?.execution_result?.success === false ||
+        Boolean(res?.execution_result?.error);
       setMessages((prev) =>
         prev.map((m) => {
           if (m.pending_approval && m.pending_approval.id === approvalId) {
@@ -314,7 +366,7 @@ export const ChatPage: React.FC = () => {
               ...m,
               pending_approval: {
                 ...m.pending_approval,
-                approval_status: 'approved',
+                approval_status: isFailed ? 'failed' : 'succeeded',
                 execution_result: res.execution_result
               }
             };

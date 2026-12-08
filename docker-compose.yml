@@ -4,15 +4,14 @@ services:
     container_name: opspilot-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: opspilot_db
-      POSTGRES_USER: opspilot
-      POSTGRES_PASSWORD: opspilot_password
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-opspilot_db}
+      POSTGRES_USER: ${POSTGRES_USER:-opspilot_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in environment}
+    # Do not expose PostgreSQL publicly; internal Docker network access only
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U opspilot -d opspilot_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opspilot_app} -d ${POSTGRES_DB:-opspilot_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -27,13 +26,15 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgresql+asyncpg://opspilot:opspilot_password@postgres:5432/opspilot_db
-      - OPS_DATABASE_URL=postgresql+asyncpg://opspilot:opspilot_password@postgres:5432/opspilot_db
-      - ENVIRONMENT=production
-      - SECRET_KEY=opspilot_super_secret_enterprise_jwt_key_32chars
-      - OPSPILOT_APPROVAL_SECRET=opspilot_trusted_approval_boundary_secret_key_32chars
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must be set}
+      - OPS_DATABASE_URL=${OPS_DATABASE_URL:?OPS_DATABASE_URL must be set}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set}
+      - OPSPILOT_APPROVAL_SECRET=${OPSPILOT_APPROVAL_SECRET:?OPSPILOT_APPROVAL_SECRET must be set}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:?GITHUB_WEBHOOK_SECRET must be set}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:?ALLOWED_ORIGINS must be set}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   frontend:
     build:

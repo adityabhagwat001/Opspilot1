@@ -4,7 +4,9 @@ Enterprise registration (Individual & Company), verified credential authenticati
 password reset lifecycle, employee invitations, and rate-limited brute-force protection.
 """
 
+import os
 import re
+import json
 import uuid
 import secrets
 import datetime
@@ -13,13 +15,14 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update
 from app.core.db import get_db
-from app.core.security import hash_password, verify_password, create_access_token
+from app.core.security import hash_password, verify_password, create_access_token, decode_access_token, hash_token
 from app.models.models import (
     User, 
     Workspace, 
     WorkspaceMember, 
     WorkspaceInvitation, 
     IntegrationConnection,
+    RevokedToken,
     utc_now
 )
 from app.schemas.schemas import (
@@ -35,7 +38,7 @@ from app.schemas.schemas import (
     RegisterInviteRequest,
     SwitchWorkspaceRequest
 )
-from app.auth.deps import get_current_user, require_role, get_current_workspace_member
+from app.auth.deps import get_current_user, require_role, get_current_workspace_member, oauth2_scheme
 from app.core.permissions import get_role_permissions
 from app.services.email_service import (
     send_verification_email,
@@ -49,6 +52,10 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 FAILED_ATTEMPTS: Dict[str, List[datetime.datetime]] = {}
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_WINDOW_SECONDS = 300  # 5 minutes
+
+def _is_test_mode() -> bool:
+    """Only expose verification/reset tokens in API responses during automated pytest runs."""
+    return bool(os.getenv("PYTEST_CURRENT_TEST"))
 
 def to_utc(dt: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
     """Ensures datetime comparisons are consistently timezone-aware (UTC)."""
@@ -123,12 +130,14 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     mem_stmt = select(WorkspaceMember).where(WorkspaceMember.user_id == user.id).order_by(WorkspaceMember.id.desc())
     mem = (await db.execute(mem_stmt)).scalars().first()
     workspace_id = mem.workspace_id if mem else "default-ops"
+    effective_role = mem.role if mem else user.role
 
     token = create_access_token({
         "sub": user.id, 
         "email": user.email, 
-        "role": user.role,
-        "workspace_id": workspace_id
+        "role": effective_role,
+        "workspace_id": workspace_id,
+        "tv": getattr(user, "token_version", 1) or 1,
     })
 
     return {
@@ -138,12 +147,12 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
             "id": user.id,
             "email": user.email,
             "full_name": user.full_name,
-            "role": user.role,
+            "role": effective_role,
             "account_type": getattr(user, "account_type", "individual"),
             "company_name": getattr(user, "company_name", None),
             "workspace_id": workspace_id,
             "is_verified": user.is_verified,
-            "permissions": get_role_permissions(user.role)
+            "permissions": get_role_permissions(effective_role)
         }
     }
 
@@ -178,7 +187,7 @@ async def register_individual(payload: RegisterIndividualRequest, db: AsyncSessi
         role="operator",
         is_active=True,
         is_verified=False,
-        verification_token=verification_token,
+        verification_token=hash_token(verification_token),
         verification_token_expires_at=utc_now() + datetime.timedelta(hours=24),
         account_type="individual",
         created_at=utc_now()
@@ -201,13 +210,15 @@ async def register_individual(payload: RegisterIndividualRequest, db: AsyncSessi
         verification_token=verification_token
     )
 
-    return {
+    resp = {
         "status": "SUCCESS",
         "message": "Account created successfully. A verification link has been sent to your email address.",
         "user_id": new_user.id,
-        "verification_token": verification_token,
-        "verification_url": verify_url
     }
+    if _is_test_mode():
+        resp["verification_token"] = verification_token
+        resp["verification_url"] = verify_url
+    return resp
 
 
 @router.post("/register/company")
@@ -259,7 +270,7 @@ async def register_company(payload: RegisterCompanyRequest, db: AsyncSession = D
         role="admin",
         is_active=True,
         is_verified=False,
-        verification_token=verification_token,
+        verification_token=hash_token(verification_token),
         verification_token_expires_at=utc_now() + datetime.timedelta(hours=24),
         account_type="company",
         account_status="active",
@@ -288,7 +299,7 @@ async def register_company(payload: RegisterCompanyRequest, db: AsyncSession = D
             workspace_id=company_ws.id,
             provider=provider,
             status="connected",
-            details_json=f'{{"name": "{name}"}}'
+            details_json=json.dumps({"name": name})
         ))
 
     try:
@@ -307,14 +318,16 @@ async def register_company(payload: RegisterCompanyRequest, db: AsyncSession = D
         verification_token=verification_token
     )
 
-    return {
+    resp = {
         "status": "SUCCESS",
         "message": "Company workspace and administrator account registered. Please verify your email to activate.",
         "workspace_id": company_ws.id,
         "admin_user_id": admin_user.id,
-        "verification_token": verification_token,
-        "verification_url": verify_url
     }
+    if _is_test_mode():
+        resp["verification_token"] = verification_token
+        resp["verification_url"] = verify_url
+    return resp
 
 
 @router.get("/verify-email")
@@ -333,7 +346,10 @@ async def _process_email_verification(token: str, db: AsyncSession):
     if not token or not token.strip():
         raise HTTPException(status_code=400, detail="Missing email verification token.")
 
-    stmt = select(User).where(User.verification_token == token.strip())
+    token_digest = hash_token(token)
+    stmt = select(User).where(
+        (User.verification_token == token_digest) | (User.verification_token == token.strip())
+    )
     user = (await db.execute(stmt)).scalar_one_or_none()
     if not user:
         raise HTTPException(
@@ -365,22 +381,21 @@ async def resend_verification(payload: ResendVerificationRequest, db: AsyncSessi
     stmt = select(User).where(func.lower(User.email) == clean_email)
     user = (await db.execute(stmt)).scalar_one_or_none()
 
+    verify_url = None
     if user and not user.is_verified:
         new_token = secrets.token_urlsafe(32)
-        user.verification_token = new_token
+        user.verification_token = hash_token(new_token)
         user.verification_token_expires_at = utc_now() + datetime.timedelta(hours=24)
         await db.commit()
         verify_url = send_verification_email(user.email, user.full_name, new_token)
-        return {
-            "status": "SUCCESS",
-            "message": "A new verification email has been dispatched.",
-            "verification_url": verify_url
-        }
 
-    return {
+    resp = {
         "status": "SUCCESS",
         "message": "If an unverified account exists for this email address, a new verification link has been sent."
     }
+    if _is_test_mode() and verify_url:
+        resp["verification_url"] = verify_url
+    return resp
 
 
 @router.post("/forgot-password")
@@ -395,16 +410,18 @@ async def forgot_password(payload: ForgotPasswordRequest, db: AsyncSession = Dep
     reset_url = None
     if user and user.is_active:
         reset_token = secrets.token_urlsafe(32)
-        user.reset_password_token = reset_token
+        user.reset_password_token = hash_token(reset_token)
         user.reset_password_token_expires_at = utc_now() + datetime.timedelta(minutes=30)
         await db.commit()
         reset_url = send_password_reset_email(user.email, user.full_name, reset_token)
 
-    return {
+    resp = {
         "status": "SUCCESS",
         "message": "If that email address is in our database, we have sent instructions to reset your password.",
-        "reset_url": reset_url
     }
+    if _is_test_mode() and reset_url:
+        resp["reset_url"] = reset_url
+    return resp
 
 
 @router.post("/reset-password")
@@ -418,7 +435,10 @@ async def reset_password(payload: ResetPasswordRequest, db: AsyncSession = Depen
     if payload.new_password != payload.confirm_password:
         raise HTTPException(status_code=400, detail="Passwords do not match.")
 
-    stmt = select(User).where(User.reset_password_token == payload.token.strip())
+    reset_digest = hash_token(payload.token)
+    stmt = select(User).where(
+        (User.reset_password_token == reset_digest) | (User.reset_password_token == payload.token.strip())
+    )
     user = (await db.execute(stmt)).scalar_one_or_none()
 
     if not user:
@@ -430,6 +450,7 @@ async def reset_password(payload: ResetPasswordRequest, db: AsyncSession = Depen
     user.hashed_password = hash_password(payload.new_password)
     user.reset_password_token = None
     user.reset_password_token_expires_at = None
+    user.token_version = (getattr(user, "token_version", 1) or 1) + 1
     await db.commit()
 
     return {
@@ -473,7 +494,7 @@ async def invite_employee(
         workspace_id=member.workspace_id,
         email=clean_email,
         role=payload.role or "operator",
-        invitation_token=invite_token,
+        invitation_token=f"sha256:{t_hash[:32]}",
         token_hash=t_hash,
         invited_by_user_id=user.id,
         status="pending",
@@ -635,7 +656,8 @@ async def switch_workspace(
         "sub": user.id,
         "email": user.email,
         "role": membership.role,
-        "workspace_id": ws.id
+        "workspace_id": ws.id,
+        "tv": getattr(user, "token_version", 1) or 1,
     })
 
     return {
@@ -649,23 +671,46 @@ async def switch_workspace(
     }
 
 
+@router.post("/logout")
+async def logout(
+    token: Optional[str] = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Revokes the current JWT access token so it cannot be replayed."""
+    payload = decode_access_token(token) if token else None
+    if payload and payload.get("jti"):
+        jti = payload["jti"]
+        exp_ts = payload.get("exp")
+        expires_at = (
+            datetime.datetime.fromtimestamp(exp_ts, tz=datetime.timezone.utc)
+            if exp_ts else utc_now() + datetime.timedelta(hours=24)
+        )
+        existing = (await db.execute(select(RevokedToken).where(RevokedToken.jti == jti))).scalar_one_or_none()
+        if not existing:
+            db.add(RevokedToken(jti=jti, user_id=user.id, expires_at=expires_at))
+            await db.commit()
+    return {"status": "SUCCESS", "message": "Signed out and session token revoked."}
+
+
 @router.get("/me")
 async def get_me(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """
     Returns current authenticated user identity, primary workspace, and granular permissions.
     """
-    mem_stmt = select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+    mem_stmt = select(WorkspaceMember).where(WorkspaceMember.user_id == user.id).order_by(WorkspaceMember.id.desc())
     mem = (await db.execute(mem_stmt)).scalars().first()
     workspace_id = mem.workspace_id if mem else "default-ops"
+    effective_role = mem.role if mem else user.role
 
     return {
         "id": user.id,
         "email": user.email,
         "full_name": user.full_name,
-        "role": user.role,
+        "role": effective_role,
         "account_type": getattr(user, "account_type", "individual"),
         "company_name": getattr(user, "company_name", None),
         "workspace_id": workspace_id,
         "is_verified": user.is_verified,
-        "permissions": get_role_permissions(user.role)
+        "permissions": get_role_permissions(effective_role)
     }

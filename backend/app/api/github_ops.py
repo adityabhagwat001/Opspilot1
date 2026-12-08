@@ -348,17 +348,9 @@ async def switch_github_account(
             c.last_sync_at = now
         else:
             det["is_active"] = False
-        c.details_json = json.dumps(det)
+        c.set_details(det)
 
     selected_login = target_conn.details.get("login", target_login)
-    selected_token = target_conn.details.get("token")
-
-    if selected_login:
-        settings.GITHUB_DEFAULT_OWNER = selected_login
-        os.environ["GITHUB_DEFAULT_OWNER"] = selected_login
-    if selected_token:
-        settings.GITHUB_TOKEN = selected_token
-        os.environ["GITHUB_TOKEN"] = selected_token
 
     await db.commit()
 
@@ -384,8 +376,8 @@ async def get_github_account(
     token = ctx["token"]
     conn = ctx["connection"]
 
-    # If explicitly disconnected and no active owner configured, return disconnected
-    if (conn and conn.status == "disconnected") or not token:
+    # If explicitly disconnected or neither connection nor token exists, return disconnected
+    if (conn and conn.status == "disconnected") or (not conn and not token):
         return {
             "status": "disconnected",
             "connected": False,
@@ -395,8 +387,10 @@ async def get_github_account(
             "scopes": []
         }
 
-    # Try fetching live account details from GitHub API in real time
+    # Try fetching live account details from GitHub API in real time when token is available
     try:
+        if not token:
+            raise ValueError("No token for live check")
         async with httpx.AsyncClient(base_url=GITHUB_API_BASE, headers=get_github_headers(token), timeout=10.0) as client:
             resp = await client.get("/user")
             if resp.status_code == 200:
@@ -786,22 +780,7 @@ async def connect_github_account(
     if payload.default_repo and payload.default_repo.strip():
         default_repo = payload.default_repo.strip()
 
-    # 5. Persist to .env and runtime memory
-    env_updates = {
-        "GITHUB_DEFAULT_OWNER": default_owner,
-        "GITHUB_DEFAULT_REPO": default_repo
-    }
-    if is_pat:
-        env_updates["GITHUB_TOKEN"] = raw_credential
-        os.environ["GITHUB_TOKEN"] = raw_credential
-        settings.GITHUB_TOKEN = raw_credential
-
-    _update_env_file(env_updates)
-    os.environ["GITHUB_DEFAULT_OWNER"] = default_owner
-    os.environ["GITHUB_DEFAULT_REPO"] = default_repo
-    settings.GITHUB_DEFAULT_OWNER = default_owner
-    settings.GITHUB_DEFAULT_REPO = default_repo
-
+    # 5. Store credentials exclusively in workspace-scoped IntegrationConnection (never mutate global env/.env)
     # 6. Update or Create IntegrationConnection in DB for this specific account
     now = datetime.datetime.now(datetime.timezone.utc)
     all_conns_stmt = select(IntegrationConnection).where(
@@ -822,7 +801,7 @@ async def connect_github_account(
             continue
         det = dict(c.details)
         det["is_active"] = False
-        c.details_json = json.dumps(det)
+        c.set_details(det)
 
     accessible_names = [r.get("full_name") for r in discovered_repos if r.get("full_name")]
     account_details = {
@@ -838,15 +817,16 @@ async def connect_github_account(
     if account_conn:
         account_conn.status = "connected"
         account_conn.last_sync_at = now
-        account_conn.details_json = json.dumps(account_details)
+        account_conn.set_details(account_details)
     else:
-        db.add(IntegrationConnection(
+        new_conn = IntegrationConnection(
             workspace_id=member.workspace_id,
             provider="github",
             status="connected",
-            details_json=json.dumps(account_details),
             last_sync_at=now
-        ))
+        )
+        new_conn.set_details(account_details)
+        db.add(new_conn)
 
     # Historical records are strictly PRESERVED in the ledger for auditability.
     # Cross-account isolation is enforced via authorized repository scoping in queries.
@@ -925,17 +905,8 @@ async def disconnect_github_account(
     member: WorkspaceMember = Depends(get_current_workspace_member)
 ):
     """
-    Disconnects the active GitHub account and clears stored connection state.
+    Disconnects the active GitHub account for this workspace and clears stored connection state.
     """
-    _update_env_file({
-        "GITHUB_DEFAULT_OWNER": "",
-        "GITHUB_DEFAULT_REPO": ""
-    })
-    os.environ["GITHUB_DEFAULT_OWNER"] = ""
-    os.environ["GITHUB_DEFAULT_REPO"] = ""
-    settings.GITHUB_DEFAULT_OWNER = ""
-    settings.GITHUB_DEFAULT_REPO = ""
-
     conn_stmt = select(IntegrationConnection).where(
         IntegrationConnection.workspace_id == member.workspace_id,
         IntegrationConnection.provider == "github"
@@ -1472,15 +1443,19 @@ async def github_webhook(
     secret = settings.GITHUB_WEBHOOK_SECRET
     signature = request.headers.get("X-Hub-Signature-256", "")
 
-    # Webhook signature validation
-    if secret and signature:
-        expected = "sha256=" + hmac.new(
-            secret.encode("utf-8"),
-            raw_body,
-            hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(signature, expected):
-            raise HTTPException(status_code=401, detail="Invalid webhook signature (X-Hub-Signature-256 mismatch)")
+    # Fail-closed webhook signature validation
+    if not secret or (settings.is_production and secret == "opspilot_github_webhook_secret_dev"):
+        raise HTTPException(status_code=503, detail="GitHub webhook secret is not configured.")
+    if not signature:
+        raise HTTPException(status_code=401, detail="Missing X-Hub-Signature-256 webhook signature.")
+
+    expected = "sha256=" + hmac.new(
+        secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature (X-Hub-Signature-256 mismatch)")
 
     delivery_id = request.headers.get("X-GitHub-Delivery") or hashlib.sha256(raw_body).hexdigest()
     event_type = request.headers.get("X-GitHub-Event", "ping")
@@ -2249,10 +2224,15 @@ async def propose_fix(
     else:
         # Safe deterministic fallback
         diag = diagnose_failure_from_log(err_snippet, failure.failing_step, failure.repo_full_name)
-        missing_pkg = diag.get("missing_pkg", "pydantic-settings")
-        target_file = diag.get("target_file", "requirements.txt")
+        missing_pkg = diag.get("missing_pkg")
+        target_file = diag.get("target_file")
+        if not target_file or (target_file == "requirements.txt" and not missing_pkg):
+            raise HTTPException(
+                status_code=422,
+                detail="Insufficient verified failure log evidence to generate a code remediation patch."
+            )
         summary_change = diag.get("suggested_fix", "Remediate detected workflow issue.")
-        fix_explanation = diag.get("root_cause", "Automated compatibility fix.")
+        fix_explanation = diag.get("root_cause", "Diagnosed workflow failure.")
 
         if target_file == "requirements.txt":
             original_content = "fastapi>=0.110.0\npydantic>=2.5.0\nuvicorn>=0.28.0\n"
@@ -2611,10 +2591,7 @@ async def execute_approved_fix(
     if not prop.approval_id:
         raise HTTPException(status_code=400, detail="Proposal does not have an associated approval request")
 
-    if active_ctx.get("token"):
-        os.environ["GITHUB_TOKEN"] = active_ctx["token"]
-
-    # Execute via approval service
+    # Execute via approval service (mcp_router resolves workspace token via ContextVar)
     exec_result = await approval_service.approve_and_execute(
         db=db,
         approval_id=prop.approval_id,

@@ -32,7 +32,16 @@ export const App: React.FC = () => {
 
       try {
         const u = await api.getMe();
-        if (isMounted) setUser(u);
+        if (isMounted) {
+          const ownerKey = `${u.id}:${u.workspace_id || 'default-ops'}`;
+          const prevOwner = localStorage.getItem('opspilot_chat_owner');
+          if (prevOwner && prevOwner !== ownerKey) {
+            localStorage.removeItem('opspilot_active_chat_id');
+            localStorage.removeItem('opspilot_new_chat_requested');
+          }
+          localStorage.setItem('opspilot_chat_owner', ownerKey);
+          setUser(u);
+        }
       } catch {
         localStorage.removeItem('opspilot_token');
         if (isMounted) setUser(null);
@@ -74,12 +83,23 @@ export const App: React.FC = () => {
   }, [user]);
 
   const handleLogout = () => {
+    void api.logout().catch(() => {});
     localStorage.removeItem('opspilot_token');
+    localStorage.removeItem('opspilot_active_chat_id');
+    localStorage.removeItem('opspilot_new_chat_requested');
+    localStorage.removeItem('opspilot_chat_owner');
     setUser(null);
     setPendingApprovalsCount(0);
   };
 
   const handleLoginSuccess = (loggedInUser: User) => {
+    const ownerKey = `${loggedInUser.id}:${loggedInUser.workspace_id || 'default-ops'}`;
+    const prevOwner = localStorage.getItem('opspilot_chat_owner');
+    if (prevOwner !== ownerKey) {
+      localStorage.removeItem('opspilot_active_chat_id');
+      localStorage.removeItem('opspilot_new_chat_requested');
+    }
+    localStorage.setItem('opspilot_chat_owner', ownerKey);
     setUser(loggedInUser);
   };
 

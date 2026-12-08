@@ -13,7 +13,9 @@ if BACKEND_ROOT not in sys.path:
 # Isolate all automated test execution to a dedicated test database
 # to guarantee zero contamination of the live production/development opspilot_system.db
 TEST_DB_PATH = os.path.join(BACKEND_ROOT, "test_opspilot.db").replace("\\", "/")
+TEST_OPS_DB_PATH = os.path.join(BACKEND_ROOT, "test_ops_data.db").replace("\\", "/")
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB_PATH}"
+os.environ["OPS_DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_OPS_DB_PATH}"
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["DEMO_MODE"] = "false"
 os.environ["MOCK_MODE"] = "true"
@@ -25,8 +27,18 @@ settings.ENVIRONMENT = "testing"
 from app.core.db import configure_db_engine, init_system_db
 configure_db_engine(settings.DATABASE_URL)
 
+from mcp_servers.postgres_server.db import ops_db
+from mcp_servers.productivity_server.server import prod_store
+
+
+async def _init_all_test_dbs():
+    await init_system_db()
+    await ops_db.init_db()
+    await prod_store.init_db()
+
+
 try:
-    asyncio.run(init_system_db())
+    asyncio.run(_init_all_test_dbs())
 except Exception:
     loop = asyncio.new_event_loop()
-    loop.run_until_complete(init_system_db())
+    loop.run_until_complete(_init_all_test_dbs())

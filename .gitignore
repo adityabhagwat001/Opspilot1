@@ -34,10 +34,13 @@ token.json
 *.sqlite3
 *.db
 *.db.*
+*.db-shm
+*.db-wal
 *.db.backup*
 
-# Temporary scratch & artifacts
+# Temporary scratch & backups
 scratch/
+backups/
 
 # Logs
 *.log

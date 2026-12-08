@@ -5,18 +5,53 @@ OpsPilot Core Database Initialization and Session Factory
 import json
 import datetime
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy import select
+from sqlalchemy import select, text, event
 from app.core.config import settings
 from app.core.security import hash_password
 from app.models.models import Base, User, Workspace, WorkspaceMember, IntegrationConnection
 
-engine = create_async_engine(settings.DATABASE_URL, echo=False)
+
+def _build_engine(db_url: str):
+    kwargs = {"echo": False, "pool_pre_ping": True}
+    if db_url.startswith("postgresql"):
+        connect_args = {"timeout": 10, "command_timeout": 30}
+        if settings.DB_SSL_MODE == "require" and "ssl=" not in db_url:
+            connect_args["ssl"] = "require"
+        kwargs.update({
+            "pool_size": settings.DB_POOL_SIZE,
+            "max_overflow": settings.DB_MAX_OVERFLOW,
+            "pool_timeout": 30,
+            "pool_recycle": 1800,
+            "connect_args": connect_args,
+        })
+    eng = create_async_engine(db_url, **kwargs)
+    if db_url.startswith("sqlite"):
+        @event.listens_for(eng.sync_engine, "connect")
+        def _set_sqlite_pragmas(dbapi_conn, _connection_record):
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA synchronous=NORMAL")
+            cur.execute("PRAGMA busy_timeout=5000")
+            cur.close()
+    return eng
+
+
+engine = _build_engine(settings.DATABASE_URL)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 def configure_db_engine(db_url: str):
     global engine, AsyncSessionLocal
-    engine = create_async_engine(db_url, echo=False)
+    engine = _build_engine(db_url)
     AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+
+async def check_db_health() -> bool:
+    try:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
 
 async def get_db():
     async with AsyncSessionLocal() as session:
@@ -65,6 +100,7 @@ async def init_system_db():
                 ("users", "account_type", "VARCHAR(20) DEFAULT 'individual'"),
                 ("users", "account_status", "VARCHAR(30) DEFAULT 'active'"),
                 ("users", "company_name", "VARCHAR(100)"),
+                ("users", "token_version", "INTEGER DEFAULT 1"),
                 ("users", "last_login_at", "DATETIME"),
                 ("users", "updated_at", "DATETIME"),
                 ("workspaces", "company_email", "VARCHAR(150)"),
@@ -98,55 +134,57 @@ async def init_system_db():
             )
             session.add(ws)
 
-        # Check default admin user
-        admin_stmt = select(User).where(User.email == "admin@opspilot.internal")
-        admin = (await session.execute(admin_stmt)).scalar_one_or_none()
-        if not admin:
-            admin = User(
-                id="usr-admin-01",
-                email="admin@opspilot.internal",
-                full_name="Enterprise Admin",
-                hashed_password=hash_password("admin123"),
-                role="admin",
-                is_active=True,
-                is_verified=True,
-                account_type="individual"
-            )
-            session.add(admin)
-        else:
-            admin.is_verified = True
+        # Seed default demo accounts ONLY in non-production environments
+        if not settings.is_production:
+            # Check default admin user
+            admin_stmt = select(User).where(User.email == "admin@opspilot.internal")
+            admin = (await session.execute(admin_stmt)).scalar_one_or_none()
+            if not admin:
+                admin = User(
+                    id="usr-admin-01",
+                    email="admin@opspilot.internal",
+                    full_name="Enterprise Admin",
+                    hashed_password=hash_password("admin123"),
+                    role="admin",
+                    is_active=True,
+                    is_verified=True,
+                    account_type="individual"
+                )
+                session.add(admin)
+            else:
+                admin.is_verified = True
 
-        # Check default operator user
-        operator_stmt = select(User).where(User.email == "operator@opspilot.internal")
-        operator = (await session.execute(operator_stmt)).scalar_one_or_none()
-        if not operator:
-            operator = User(
-                id="usr-operator-01",
-                email="operator@opspilot.internal",
-                full_name="Lead DevOps Operator",
-                hashed_password=hash_password("operator123"),
-                role="operator",
-                is_active=True,
-                is_verified=True,
-                account_type="individual"
-            )
-            session.add(operator)
-        else:
-            operator.is_verified = True
+            # Check default operator user
+            operator_stmt = select(User).where(User.email == "operator@opspilot.internal")
+            operator = (await session.execute(operator_stmt)).scalar_one_or_none()
+            if not operator:
+                operator = User(
+                    id="usr-operator-01",
+                    email="operator@opspilot.internal",
+                    full_name="Lead DevOps Operator",
+                    hashed_password=hash_password("operator123"),
+                    role="operator",
+                    is_active=True,
+                    is_verified=True,
+                    account_type="individual"
+                )
+                session.add(operator)
+            else:
+                operator.is_verified = True
 
-        # Ensure workspace memberships exist
-        for u_id, u_role in [("usr-admin-01", "admin"), ("usr-operator-01", "operator")]:
-            mem_stmt = select(WorkspaceMember).where(
-                WorkspaceMember.workspace_id == "default-ops",
-                WorkspaceMember.user_id == u_id
-            )
-            existing_mem = (await session.execute(mem_stmt)).scalar_one_or_none()
-            if not existing_mem:
-                session.add(WorkspaceMember(
-                    workspace_id="default-ops",
-                    user_id=u_id,
-                    role=u_role
-                ))
+            # Ensure workspace memberships exist
+            for u_id, u_role in [("usr-admin-01", "admin"), ("usr-operator-01", "operator")]:
+                mem_stmt = select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == "default-ops",
+                    WorkspaceMember.user_id == u_id
+                )
+                existing_mem = (await session.execute(mem_stmt)).scalar_one_or_none()
+                if not existing_mem:
+                    session.add(WorkspaceMember(
+                        workspace_id="default-ops",
+                        user_id=u_id,
+                        role=u_role
+                    ))
 
         # Ensure default connections are registered
         for provider, name in [

@@ -12,7 +12,11 @@ import hashlib
 import json
 import datetime
 import base64
+from contextvars import ContextVar
 from typing import Optional, Dict, Any, List
+
+_workspace_github_token: ContextVar[str] = ContextVar("opspilot_github_token", default="")
+_workspace_id_ctx: ContextVar[str] = ContextVar("opspilot_github_workspace_id", default="default-ops")
 import httpx
 from fastmcp import FastMCP
 from dotenv import load_dotenv
@@ -36,6 +40,41 @@ mcp = FastMCP("opspilot-github-server")
 GITHUB_API_BASE = "https://api.github.com"
 APPROVAL_SECRET = os.getenv("OPSPILOT_APPROVAL_SECRET", "opspilot_trusted_approval_boundary_secret_key_32chars")
 
+def _github_write_error_envelope(tool_name: str, resp: httpx.Response, action_desc: str) -> Dict[str, Any]:
+    """Builds a truthful, HTTP-status-classified error envelope for failed GitHub write calls."""
+    code = resp.status_code
+    msg = ""
+    try:
+        body = resp.json()
+        if isinstance(body, dict):
+            msg = str(body.get("message") or "")
+    except Exception:
+        msg = ""
+    detail = msg or (resp.text[:300] if resp.text else f"HTTP {code}")
+
+    if code == 401:
+        category = "UNAUTHENTICATED"
+    elif code == 403:
+        category = "RATE_LIMITED" if "rate limit" in detail.lower() else "PERMISSION_DENIED"
+    elif code == 404:
+        category = "RESOURCE_NOT_FOUND"
+    elif code == 422:
+        category = "VALIDATION_ERROR"
+    elif code == 429:
+        category = "RATE_LIMITED"
+    else:
+        category = "PROVIDER_ERROR"
+
+    return create_error_envelope(
+        system="github",
+        tool=tool_name,
+        error=f"GitHub API rejected {action_desc} (HTTP {code}): {detail}",
+        error_category=category,
+        http_status=code,
+        is_write=True,
+    )
+
+
 def is_mock_allowed(owner: str = "") -> bool:
     """
     Mock sandbox is ONLY allowed in synthetic test suites targeting 'enterprise-ops' or 'enterprise-org'
@@ -47,7 +86,7 @@ def is_mock_allowed(owner: str = "") -> bool:
     return os.getenv("DEMO_MODE", "false").lower() in ("true", "1", "yes") or os.getenv("MOCK_MODE", "false").lower() in ("true", "1", "yes")
 
 def get_github_client(token: Optional[str] = None) -> httpx.AsyncClient:
-    api_token = token or os.getenv("GITHUB_TOKEN", "")
+    api_token = token or _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -66,7 +105,7 @@ def verify_approval_token(
     tool_name: str,
     args: Dict[str, Any],
     approval_token: str,
-    workspace_id: str = "default-ops"
+    workspace_id: Optional[str] = None
 ) -> bool:
     """
     Verifies that the approval token was cryptographically signed by the OpsPilot backend
@@ -76,6 +115,7 @@ def verify_approval_token(
     if not approval_token:
         return False
     try:
+        ws_id = workspace_id or _workspace_id_ctx.get()
         parts = approval_token.split(".")
         if len(parts) != 4:
             return False
@@ -94,7 +134,7 @@ def verify_approval_token(
             if not hmac.compare_digest(stripped_hash, token_action_hash):
                 return False
 
-        canonical = f"{tool_name}:{workspace_id}:{nonce}:{timestamp_str}:{token_action_hash}"
+        canonical = f"{tool_name}:{ws_id}:{nonce}:{timestamp_str}:{token_action_hash}"
         expected_sig = hmac.new(
             APPROVAL_SECRET.encode("utf-8"),
             canonical.encode("utf-8"),
@@ -268,7 +308,7 @@ async def list_repositories(
     List repositories accessible by the configured GitHub token or user account.
     Supports pagination (page, per_page) and affiliation (owner, collaborator, organization_member).
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     owner = os.getenv("GITHUB_DEFAULT_OWNER", "")
     if not token:
         if owner and owner != "enterprise-ops":
@@ -305,11 +345,18 @@ async def list_repositories(
                 "sort": "updated"
             })
             if resp.status_code != 200:
+                cat = "UNAUTHENTICATED" if resp.status_code == 401 else (
+                    "RATE_LIMITED" if (resp.status_code == 429 or (resp.status_code == 403 and "rate limit" in resp.text.lower())) else (
+                        "PERMISSION_DENIED" if resp.status_code == 403 else "PROVIDER_ERROR"
+                    )
+                )
                 return create_error_envelope(
                     system="github",
                     tool="list_repositories",
-                    error=f"GitHub API error ({resp.status_code}): {resp.text}",
-                    error_category="PROVIDER_ERROR"
+                    error=f"GitHub API error ({resp.status_code}): {resp.text[:300]}",
+                    error_category=cat,
+                    http_status=resp.status_code,
+                    retryable=(resp.status_code in (429, 502, 503, 504))
                 )
             repos = resp.json()
             cleaned = []
@@ -356,7 +403,7 @@ async def get_repository_details(owner: str, repo: str) -> Dict[str, Any]:
     """
     Get metadata, stars, forks, permissions, and health of a specific GitHub repository.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         match = next((r for r in MOCK_REPOS if r["name"] == repo), MOCK_REPOS[0])
         return create_success_envelope(
@@ -429,7 +476,7 @@ async def list_issues(
     Retrieve live issues from a GitHub repository, filtered by state and labels.
     Explicitly distinguishes pull requests from actual issues.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         return create_success_envelope(
             system="github",
@@ -503,7 +550,7 @@ async def get_issue_details(owner: str, repo: str, issue_number: int) -> Dict[st
     """
     Get complete details and comments for a specific issue.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         match = next((i for i in MOCK_ISSUES if i["number"] == issue_number), MOCK_ISSUES[0])
         return create_success_envelope(
@@ -560,7 +607,7 @@ async def list_pull_requests(
     """
     List pull requests from a GitHub repository.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         prs = [
             {
@@ -630,7 +677,7 @@ async def get_pull_request_details(owner: str, repo: str, pull_number: int) -> D
     """
     Get detailed information about a pull request including merge status, branch names, and diff stats.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         return create_success_envelope(
             system="github",
@@ -694,7 +741,7 @@ async def list_recent_commits(owner: str, repo: str, per_page: int = 10) -> Dict
     """
     List recent commits on the default branch.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         commits = [
             {
@@ -752,7 +799,7 @@ async def get_workflow_runs(owner: str, repo: str, per_page: int = 5) -> Dict[st
     """
     Retrieve recent GitHub Actions CI/CD workflow runs and their status.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         runs = [
             {
@@ -844,9 +891,9 @@ async def create_issue(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if not token:
-        if is_mock_allowed():
+        if is_mock_allowed(owner):
             new_num = 44
             url = f"https://github.com/{owner}/{repo}/issues/{new_num}"
             return create_success_envelope(
@@ -881,13 +928,7 @@ async def create_issue(
         async with get_github_client(token) as client:
             resp = await client.post(f"/repos/{owner}/{repo}/issues", json=payload)
             if resp.status_code not in (200, 201):
-                return create_error_envelope(
-                    system="github",
-                    tool="create_issue",
-                    error=f"GitHub API rejected issue creation: {resp.text}",
-                    error_category="PROVIDER_ERROR",
-                    is_write=True
-                )
+                return _github_write_error_envelope("create_issue", resp, f"issue creation in '{owner}/{repo}'")
             
             created = resp.json()
             url = created.get("html_url", "")
@@ -948,7 +989,7 @@ async def update_issue(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if not token:
         if is_mock_allowed(owner):
             url = f"https://github.com/{owner}/{repo}/issues/{issue_number}"
@@ -1042,7 +1083,7 @@ async def add_issue_comment(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if not token:
         if is_mock_allowed(owner):
             url = f"https://github.com/{owner}/{repo}/issues/{issue_number}#issuecomment-999"
@@ -1111,7 +1152,7 @@ async def get_authenticated_user() -> Dict[str, Any]:
     """
     Get profile, rate limits, and scopes of the currently authenticated GitHub account.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     owner = os.getenv("GITHUB_DEFAULT_OWNER", "")
     if not token:
         if owner and owner != "enterprise-ops":
@@ -1191,7 +1232,7 @@ async def get_repository_file(owner: str, repo: str, path: str, ref: Optional[st
     """
     Retrieve file content and metadata (SHA, size) from a repository branch or commit.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         return create_success_envelope(
             system="github",
@@ -1257,7 +1298,7 @@ async def list_workflow_run_jobs(owner: str, repo: str, run_id: int) -> Dict[str
     List all jobs and execution steps for a specific GitHub Actions workflow run.
     Identifies failing steps, status, and duration.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         return create_success_envelope(
             system="github",
@@ -1331,7 +1372,7 @@ async def get_workflow_logs(owner: str, repo: str, run_id: int, job_id: Optional
     """
     Download and extract error snippets and failing stacktraces from workflow run or job logs.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         snippet = (
             "============================= FAILURES =============================\n"
@@ -1424,7 +1465,7 @@ async def get_pull_request_diff(owner: str, repo: str, pull_number: int) -> Dict
     """
     Retrieve unified git diff representation of a pull request for AI code review and bug inspection.
     """
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if is_mock_allowed(owner):
         mock_diff = (
             "diff --git a/app/auth.py b/app/auth.py\n"
@@ -1500,7 +1541,7 @@ async def create_branch(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if not token:
         if is_mock_allowed(owner):
             url = f"https://github.com/{owner}/{repo}/tree/{branch_name}"
@@ -1600,7 +1641,7 @@ async def commit_file_changes(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     if not token:
         if is_mock_allowed(owner):
             url = f"https://github.com/{owner}/{repo}/blob/{branch}/{path}"
@@ -1705,7 +1746,7 @@ async def create_pull_request(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
     is_mock = is_mock_allowed(owner) and (not token or os.getenv("MOCK_MODE", "false").lower() in ("true", "1") or os.getenv("DEMO_MODE", "false").lower() in ("true", "1"))
     if is_mock:
         url = f"https://github.com/{owner}/{repo}/pulls"
@@ -1825,13 +1866,7 @@ async def create_pull_request(
                             },
                             resource_ids_urls=[existing_url] if existing_url else []
                         )
-                return create_error_envelope(
-                    system="github",
-                    tool="create_pull_request",
-                    error=f"GitHub API error opening PR ({resp.status_code}): {resp.text}",
-                    error_category="PROVIDER_ERROR",
-                    is_write=True
-                )
+                return _github_write_error_envelope("create_pull_request", resp, f"pull request creation in '{owner}/{repo}'")
             data = resp.json()
             url = data.get("html_url", "")
             return create_success_envelope(
@@ -1883,29 +1918,32 @@ async def rerun_workflow(
             is_write=True
         )
 
-    token = os.getenv("GITHUB_TOKEN", "")
-    if not token and is_mock_allowed():
-        url = f"https://github.com/{owner}/{repo}/actions/runs/{run_id}"
-        return create_success_envelope(
+    token = _workspace_github_token.get() or os.getenv("GITHUB_TOKEN", "")
+    if not token:
+        if is_mock_allowed(owner):
+            url = f"https://github.com/{owner}/{repo}/actions/runs/{run_id}"
+            return create_success_envelope(
+                system="github",
+                tool="rerun_workflow",
+                is_write=True,
+                data={"status": "SUCCESS", "run_id": run_id, "html_url": url},
+                source_mode="mock_sandbox",
+                resource_ids_urls=[url]
+            )
+        return create_error_envelope(
             system="github",
             tool="rerun_workflow",
+            error=f"GITHUB_TOKEN_REQUIRED: Re-running workflow #{run_id} in '{owner}/{repo}' requires an authenticated GitHub token.",
+            error_category="UNAUTHENTICATED",
+            http_status=401,
             is_write=True,
-            data={"status": "SUCCESS", "run_id": run_id, "html_url": url},
-            source_mode="mock_sandbox",
-            resource_ids_urls=[url]
         )
 
     try:
         async with get_github_client(token) as client:
             resp = await client.post(f"/repos/{owner}/{repo}/actions/runs/{run_id}/rerun")
             if resp.status_code not in (200, 201, 202):
-                return create_error_envelope(
-                    system="github",
-                    tool="rerun_workflow",
-                    error=f"GitHub API error re-running workflow ({resp.status_code}): {resp.text}",
-                    error_category="PROVIDER_ERROR",
-                    is_write=True
-                )
+                return _github_write_error_envelope("rerun_workflow", resp, f"workflow rerun #{run_id} in '{owner}/{repo}'")
             url = f"https://github.com/{owner}/{repo}/actions/runs/{run_id}"
             return create_success_envelope(
                 system="github",

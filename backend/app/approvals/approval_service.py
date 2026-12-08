@@ -35,6 +35,15 @@ class ApprovalService:
         Creates a persisted, cryptographic pending approval request with a unique nonce.
         Pauses execution until explicit human authorization is granted.
         """
+        if not tool_name or not isinstance(arguments, dict):
+            raise ValueError("Invalid approval request: tool_name and dict arguments are required.")
+        if target_system == "github" and tool_name in (
+            "create_issue", "update_issue", "add_issue_comment",
+            "create_branch", "commit_file_changes", "create_pull_request", "rerun_workflow"
+        ):
+            if not str(arguments.get("owner") or "").strip() or not str(arguments.get("repo") or "").strip():
+                raise ValueError(f"GitHub write tool '{tool_name}' requires non-empty 'owner' and 'repo' arguments.")
+
         now = datetime.datetime.now(datetime.timezone.utc)
         expires_at = now + datetime.timedelta(minutes=15)
         
@@ -202,7 +211,11 @@ class ApprovalService:
             workspace_id=approval.workspace_id,
             nonce=nonce
         )
-        execution_args = {**args, "approval_token": approval_token}
+        execution_args = {
+            **args,
+            "approval_token": approval_token,
+            "_workspace_id": approval.workspace_id,
+        }
 
         # Execute approved MCP tool
         try:
@@ -222,7 +235,12 @@ class ApprovalService:
             # Check truthful execution outcome
             is_failed = False
             if isinstance(execution_result, dict):
-                if not execution_result.get("success", True) or execution_result.get("status") in ("FAILED", "ERROR") or bool(execution_result.get("error")):
+                status_val = str(execution_result.get("status", "")).upper()
+                if (
+                    not execution_result.get("success", True)
+                    or status_val in ("FAILED", "ERROR", "APPROVAL_REQUIRED")
+                    or bool(execution_result.get("error"))
+                ):
                     is_failed = True
 
             approval.approval_status = "failed" if is_failed else "succeeded"

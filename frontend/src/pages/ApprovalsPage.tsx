@@ -50,10 +50,21 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ currentUser }) => 
     try {
       setLoading(true);
       const res = await api.approveAction(id);
-      setNotification({
-        text: res.message || 'Action authorized and executed successfully!',
-        type: 'success'
-      });
+      const isFailed =
+        res?.status === 'FAILED' ||
+        res?.execution_result?.success === false ||
+        Boolean(res?.execution_result?.error);
+      if (isFailed) {
+        setNotification({
+          text: res?.execution_result?.error || res?.error || 'Action was approved, but execution failed.',
+          type: 'error'
+        });
+      } else {
+        setNotification({
+          text: res.message || 'Action authorized and executed successfully!',
+          type: 'success'
+        });
+      }
     } catch (err: any) {
       const errMsg = err?.response?.data?.detail || err.message || 'Action approval failed.';
       setNotification({
@@ -133,11 +144,10 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ currentUser }) => 
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Notification Toast */}
       {notification && (
-        <div className={`p-4 rounded-xl border flex items-center justify-between text-xs font-semibold ${
-          notification.type === 'success' 
-            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' 
+        <div className={`p-4 rounded-xl border flex items-center justify-between text-xs font-semibold ${notification.type === 'success'
+            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
             : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-        }`}>
+          }`}>
           <div className="flex items-center gap-2">
             {notification.type === 'success' ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -197,22 +207,20 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ currentUser }) => 
           <button
             id="tab-pending-approvals"
             onClick={() => setActiveTab('pending')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-              activeTab === 'pending'
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'pending'
                 ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
                 : 'text-slate-400 hover:text-slate-200 bg-slate-900/50'
-            }`}
+              }`}
           >
             Pending Actions ({pendingCount})
           </button>
           <button
             id="tab-all-approvals"
             onClick={() => setActiveTab('all')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-              activeTab === 'all'
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'all'
                 ? 'bg-slate-800 text-emerald-400 border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200 bg-slate-900/50'
-            }`}
+              }`}
           >
             All Historic Approvals ({approvals.length})
           </button>
@@ -224,11 +232,10 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ currentUser }) => 
             <button
               key={sys}
               onClick={() => setSystemFilter(sys)}
-              className={`text-[11px] font-mono uppercase px-2.5 py-1 rounded-lg border transition-all ${
-                systemFilter === sys
+              className={`text-[11px] font-mono uppercase px-2.5 py-1 rounded-lg border transition-all ${systemFilter === sys
                   ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
                   : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-300'
-              }`}
+                }`}
             >
               {sys}
             </button>

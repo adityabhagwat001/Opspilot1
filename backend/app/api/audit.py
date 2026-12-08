@@ -30,7 +30,7 @@ async def get_audit_logs(
         .limit(limit)
     )
     # Scope non-admin operators to their own activity records
-    if user.role != "admin":
+    if member.role != "admin":
         query = query.where(AuditLog.user_id == user.id)
 
     if system_filter:
@@ -87,7 +87,7 @@ async def get_audit_solution(
         AuditLog.id == audit_id,
         AuditLog.workspace_id == member.workspace_id
     )
-    if user.role != "admin":
+    if member.role != "admin":
         stmt = stmt.where(AuditLog.user_id == user.id)
     audit = (await db.execute(stmt)).scalar_one_or_none()
     if not audit:
@@ -100,21 +100,33 @@ async def get_audit_solution(
         except Exception:
             pass
 
-    # Try resolving via proposal_id or approval_id or failure_id
+    # Try resolving via proposal_id or approval_id or failure_id (strictly workspace-scoped)
     proposal = None
     if audit.proposal_id:
-        p_stmt = select(FixProposal).where(FixProposal.id == audit.proposal_id)
+        p_stmt = select(FixProposal).where(
+            FixProposal.id == audit.proposal_id,
+            FixProposal.workspace_id == member.workspace_id,
+        )
         proposal = (await db.execute(p_stmt)).scalar_one_or_none()
     elif audit.approval_id:
-        p_stmt = select(FixProposal).where(FixProposal.approval_id == audit.approval_id)
+        p_stmt = select(FixProposal).where(
+            FixProposal.approval_id == audit.approval_id,
+            FixProposal.workspace_id == member.workspace_id,
+        )
         proposal = (await db.execute(p_stmt)).scalar_one_or_none()
 
     failure = None
     if audit.failure_id:
-        f_stmt = select(WorkflowFailure).where(WorkflowFailure.id == audit.failure_id)
+        f_stmt = select(WorkflowFailure).where(
+            WorkflowFailure.id == audit.failure_id,
+            WorkflowFailure.workspace_id == member.workspace_id,
+        )
         failure = (await db.execute(f_stmt)).scalar_one_or_none()
     elif proposal and proposal.failure_id:
-        f_stmt = select(WorkflowFailure).where(WorkflowFailure.id == proposal.failure_id)
+        f_stmt = select(WorkflowFailure).where(
+            WorkflowFailure.id == proposal.failure_id,
+            WorkflowFailure.workspace_id == member.workspace_id,
+        )
         failure = (await db.execute(f_stmt)).scalar_one_or_none()
 
     if proposal or failure:

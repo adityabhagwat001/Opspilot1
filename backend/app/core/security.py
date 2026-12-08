@@ -14,8 +14,11 @@ import jwt
 from typing import Optional, Dict, Any, Callable
 from app.core.config import settings
 
+JWT_ISSUER = "opspilot-api"
+JWT_AUDIENCE = "opspilot-client"
+
 def hash_password(password: str) -> str:
-    salt = bcrypt.gensalt()
+    salt = bcrypt.gensalt(rounds=12)
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -31,14 +34,33 @@ def create_access_token(data: dict, expires_delta: Optional[datetime.timedelta] 
         expire = now + expires_delta
     else:
         expire = now + datetime.timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire, "iat": now})
+    to_encode.update({
+        "exp": expire,
+        "iat": now,
+        "iss": JWT_ISSUER,
+        "aud": JWT_AUDIENCE,
+        "jti": str(uuid.uuid4()),
+        "tv": to_encode.get("tv", 1),
+    })
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 def decode_access_token(token: str) -> Optional[dict]:
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        return jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+            options={"require": ["exp", "iat", "sub", "jti"]},
+        )
     except Exception:
         return None
+
+def hash_token(raw_token: str) -> str:
+    """Computes a deterministic SHA-256 hex digest for one-time auth tokens stored at rest."""
+    return hashlib.sha256((raw_token or "").strip().encode("utf-8")).hexdigest()
+
 
 def compute_action_hash(tool_name: str, arguments: Dict[str, Any]) -> str:
     """

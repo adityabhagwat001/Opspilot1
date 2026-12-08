@@ -12,7 +12,10 @@ import hashlib
 import json
 import uuid
 import datetime
+from contextvars import ContextVar
 from typing import Optional, Dict, Any, List
+
+_workspace_id_ctx: ContextVar[str] = ContextVar("opspilot_prod_workspace_id", default="default-ops")
 from fastmcp import FastMCP
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -172,7 +175,7 @@ def verify_approval_token(
     tool_name: str,
     args: Dict[str, Any],
     approval_token: str,
-    workspace_id: str = "default-ops"
+    workspace_id: Optional[str] = None
 ) -> bool:
     """
     Verifies that the approval token was cryptographically signed by the OpsPilot backend
@@ -182,6 +185,7 @@ def verify_approval_token(
     if not approval_token:
         return False
     try:
+        ws_id = workspace_id or _workspace_id_ctx.get()
         parts = approval_token.split(".")
         if len(parts) != 4:
             return False
@@ -200,7 +204,7 @@ def verify_approval_token(
             if not hmac.compare_digest(stripped_hash, token_action_hash):
                 return False
 
-        canonical = f"{tool_name}:{workspace_id}:{nonce}:{timestamp_str}:{token_action_hash}"
+        canonical = f"{tool_name}:{ws_id}:{nonce}:{timestamp_str}:{token_action_hash}"
         expected_sig = hmac.new(
             APPROVAL_SECRET.encode("utf-8"),
             canonical.encode("utf-8"),

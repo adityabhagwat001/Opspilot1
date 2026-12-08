@@ -103,17 +103,21 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
               {children}
             </em>
           ),
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-emerald-400 hover:text-emerald-300 font-medium underline underline-offset-4 decoration-emerald-500/40 hover:decoration-emerald-400 inline-flex items-center gap-1 transition-all"
-            >
-              <span>{children}</span>
-              <ExternalLink className="w-3 h-3 shrink-0 inline opacity-70" />
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const safeHref =
+              href && /^(https?:|mailto:|\/|#)/i.test(href.trim()) ? href.trim() : '#';
+            return (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-emerald-400 hover:text-emerald-300 font-medium underline underline-offset-4 decoration-emerald-500/40 hover:decoration-emerald-400 inline-flex items-center gap-1 transition-all"
+              >
+                <span>{children}</span>
+                <ExternalLink className="w-3 h-3 shrink-0 inline opacity-70" />
+              </a>
+            );
+          },
           code: ({ className, children, ...props }) => {
             const match = /language-(\w+)/.exec(className || '');
             const isInline = !match && !String(children).includes('\n');

@@ -7,8 +7,12 @@ Classifies tools into Read vs Protected Write, provides schema definitions, and 
 import os
 import sys
 import json
+import asyncio
 import logging
 from typing import Dict, Any, List, Optional
+
+MAX_MCP_OUTPUT_CHARS = 50000
+MCP_TOOL_TIMEOUT_SECONDS = 30.0
 
 # Add project root to path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -16,8 +20,15 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from mcp_servers.postgres_server.server import mcp as pg_mcp
-from mcp_servers.github_server.server import mcp as gh_mcp
-from mcp_servers.productivity_server.server import mcp as prod_mcp
+from mcp_servers.github_server.server import (
+    mcp as gh_mcp,
+    _workspace_github_token,
+    _workspace_id_ctx as _gh_workspace_id_ctx,
+)
+from mcp_servers.productivity_server.server import (
+    mcp as prod_mcp,
+    _workspace_id_ctx as _prod_workspace_id_ctx,
+)
 
 logger = logging.getLogger("opspilot.mcp_router")
 
@@ -157,9 +168,25 @@ class MCPToolRouter:
         if not server:
             return {"error": f"Tool '{tool_name}' not recognized by any MCP server."}
 
-        # Resolve active GitHub credential per workspace integration
+        # Defense-in-depth write gate: block protected write tools without approval_token
+        if actual_tool in WRITE_TOOLS and not actual_args.get("approval_token"):
+            return {
+                "status": "APPROVAL_REQUIRED",
+                "error": f"Protected write tool '{actual_tool}' requires a valid cryptographic approval_token.",
+                "tool_name": actual_tool,
+            }
+
+        # Extract internal workspace routing key before invoking FastMCP schema-validated tools
+        ws_id = actual_args.pop("_workspace_id", None) or actual_args.get("workspace_id", "default-ops")
+        if server == pg_mcp and actual_tool in WRITE_TOOLS:
+            actual_args.setdefault("workspace_id", ws_id)
+
+        # Resolve active GitHub credential and workspace context per workspace integration
+        gh_token_ctx = None
+        gh_ws_ctx = None
+        prod_ws_ctx = None
         if server == gh_mcp:
-            ws_id = actual_args.get("workspace_id", "default-ops")
+            gh_ws_ctx = _gh_workspace_id_ctx.set(ws_id)
             try:
                 from app.core.db import AsyncSessionLocal
                 from app.models.models import IntegrationConnection
@@ -175,14 +202,19 @@ class MCPToolRouter:
                         if c.status == "connected" and c.is_active:
                             tok = c.details.get("token")
                             if tok:
-                                os.environ["GITHUB_TOKEN"] = tok
+                                gh_token_ctx = _workspace_github_token.set(tok)
                             break
             except Exception:
                 pass
+        elif server == prod_mcp:
+            prod_ws_ctx = _prod_workspace_id_ctx.set(ws_id)
 
         try:
-            # Call tool on FastMCP instance
-            result = await server.call_tool(actual_tool, actual_args)
+            # Call tool on FastMCP instance with bounded timeout
+            result = await asyncio.wait_for(
+                server.call_tool(actual_tool, actual_args),
+                timeout=MCP_TOOL_TIMEOUT_SECONDS
+            )
             
             # FastMCP call_tool returns result or Content list
             if hasattr(result, "content"):
@@ -190,19 +222,30 @@ class MCPToolRouter:
                 contents = []
                 for c in result.content:
                     if hasattr(c, "text"):
+                        txt = c.text[:MAX_MCP_OUTPUT_CHARS]
                         try:
-                            contents.append(json.loads(c.text))
+                            contents.append(json.loads(txt))
                         except Exception:
-                            contents.append(c.text)
+                            contents.append(txt)
                 if len(contents) == 1:
                     return contents[0] if isinstance(contents[0], dict) else {"result": contents[0]}
                 return {"results": contents}
             
             if isinstance(result, (dict, list)):
                 return result
-            return {"result": str(result)}
+            return {"result": str(result)[:MAX_MCP_OUTPUT_CHARS]}
+        except asyncio.TimeoutError:
+            logger.error(f"MCP tool '{tool_name}' timed out after {MCP_TOOL_TIMEOUT_SECONDS}s")
+            return {"error": f"Tool '{tool_name}' timed out.", "status": "FAILED", "tool_name": tool_name}
         except Exception as ex:
             logger.error(f"Error executing MCP tool '{tool_name}': {ex}", exc_info=True)
             return {"error": str(ex), "status": "FAILED", "tool_name": tool_name}
+        finally:
+            if gh_token_ctx is not None:
+                _workspace_github_token.reset(gh_token_ctx)
+            if gh_ws_ctx is not None:
+                _gh_workspace_id_ctx.reset(gh_ws_ctx)
+            if prod_ws_ctx is not None:
+                _prod_workspace_id_ctx.reset(prod_ws_ctx)
 
 mcp_router = MCPToolRouter()

@@ -45,6 +45,10 @@ export const api = {
     const res = await apiClient.post('/auth/login', { email, password });
     return res.data;
   },
+  logout: async (): Promise<{ status: string; message: string }> => {
+    const res = await apiClient.post('/auth/logout');
+    return res.data;
+  },
   registerIndividual: async (data: {
     full_name: string;
     email: string;

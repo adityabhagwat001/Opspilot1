@@ -42,7 +42,7 @@ export interface ApprovalRequest {
   tool_name: string;
   action_summary: string;
   arguments: Record<string, any>;
-  approval_status: 'pending' | 'approved' | 'rejected' | 'expired';
+  approval_status: 'pending' | 'executing' | 'approved' | 'succeeded' | 'failed' | 'rejected' | 'expired' | 'superseded';
   action_hash?: string;
   created_at: string;
   expires_at: string;

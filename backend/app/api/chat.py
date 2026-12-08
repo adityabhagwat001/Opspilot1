@@ -26,6 +26,7 @@ from app.models.models import (
 from app.schemas.schemas import ChatMessageRequest
 from app.agents.agent_graph import agent_executor
 from app.approvals.approval_service import approval_service
+from app.core.quotas import ai_workspace_limiter
 
 router = APIRouter(prefix="/chat", tags=["AI Assistant"])
 
@@ -289,7 +290,7 @@ async def send_message(
         "execution_id": execution.id,
         "conversation_id": conv_id,
         "user_id": user.id,
-        "user_role": user.role,
+        "user_role": member.role,
         "workspace_id": member.workspace_id,
         "user_request": payload.message,
         "conversation_history": conversation_history,
@@ -308,10 +309,11 @@ async def send_message(
         "model_provider_used": "deterministic_reasoning_engine"
     }
 
-    graph_result = await agent_executor.ainvoke(
-        agent_input,
-        config={"configurable": {"thread_id": conv_id}}
-    )
+    async with ai_workspace_limiter.acquire(member.workspace_id):
+        graph_result = await agent_executor.ainvoke(
+            agent_input,
+            config={"configurable": {"thread_id": conv_id}}
+        )
 
     # 6. Handle write approval requirement
     pending_appr = graph_result.get("pending_approval")
