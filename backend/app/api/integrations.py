@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.db import get_db
-from app.auth.deps import get_current_user, get_current_workspace_member
+from app.auth.deps import get_current_user, get_current_workspace_member, get_verified_workspace_member
 from app.models.models import User, IntegrationConnection, WorkspaceMember
 from app.integrations.mcp_router import mcp_router
 
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/integrations", tags=["Integrations"])
 async def get_integrations_status(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
-    member: WorkspaceMember = Depends(get_current_workspace_member)
+    member: WorkspaceMember = Depends(get_verified_workspace_member)
 ):
     stmt = (
         select(IntegrationConnection)
@@ -98,7 +98,7 @@ async def get_integrations_status(
 @router.get("/tools")
 async def list_available_tools(
     user: User = Depends(get_current_user),
-    member: WorkspaceMember = Depends(get_current_workspace_member)
+    member: WorkspaceMember = Depends(get_verified_workspace_member)
 ):
     tools = await mcp_router.list_all_tools()
     return {"count": len(tools), "tools": tools}

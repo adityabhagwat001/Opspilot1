@@ -144,7 +144,7 @@ class ApprovalService:
         approval = (await db.execute(stmt)).scalar_one()
 
         # Verify approver authorization & role
-        from app.models.models import User
+        from app.models.models import User, Workspace, WorkspaceMember
         approver_res = await db.execute(select(User).where(User.id == approver_user_id))
         approver_obj = approver_res.scalar_one_or_none()
         if approver_obj and approver_obj.role != "admin":
@@ -155,6 +155,31 @@ class ApprovalService:
             return {
                 "status": "SECURITY_ERROR",
                 "error": f"Role '{approver_obj.role}' is not authorized to approve write actions. Administrator role required."
+            }
+
+        # Revalidate organization verification and active membership of requester before execution
+        ws_obj = (await db.execute(select(Workspace).where(Workspace.id == approval.workspace_id))).scalar_one_or_none()
+        if ws_obj and getattr(ws_obj, "verification_status", "verified") != "verified":
+            approval.approval_status = "pending"
+            approval.approved_by = None
+            approval.approved_at = None
+            await db.commit()
+            return {
+                "status": "SECURITY_ERROR",
+                "error": "Organization verification is pending. Operation cannot be executed until verified."
+            }
+        req_mem = (await db.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == approval.workspace_id,
+                WorkspaceMember.user_id == approval.requesting_user_id,
+            )
+        )).scalar_one_or_none()
+        if req_mem and getattr(req_mem, "membership_status", "active") != "active":
+            approval.approval_status = "rejected"
+            await db.commit()
+            return {
+                "status": "SECURITY_ERROR",
+                "error": "Requesting employee's organization membership is no longer active. Operation cancelled."
             }
 
         # Enforce Separation of Duties when required: Requester cannot approve their own proposal

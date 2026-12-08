@@ -23,7 +23,10 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: Optional[str] = ""
     ENCRYPTION_PREVIOUS_KEYS: Optional[str] = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # Short-lived 60-minute access tokens
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    INVITATION_EXPIRE_HOURS: int = 24
+    ALLOW_PUBLIC_INDIVIDUAL_REGISTRATION: bool = False
     APPROVAL_EXPIRE_MINUTES: int = 15  # 15 minutes window
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 

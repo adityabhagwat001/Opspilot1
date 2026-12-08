@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete
 from app.core.db import get_db
-from app.auth.deps import get_current_user, require_role, get_current_workspace_member
+from app.auth.deps import get_current_user, require_role, get_current_workspace_member, get_verified_workspace_member
 from app.models.models import User, ApprovalRequest, ConsumedApprovalToken, WorkspaceMember
 from app.schemas.schemas import ApprovalDecisionRequest
 from app.approvals.approval_service import approval_service
@@ -103,7 +103,7 @@ async def approve_request(
     x_enforce_sod: Optional[str] = Header(None, alias="X-Enforce-Separation-Of-Duties"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_role(["admin"])),
-    member: WorkspaceMember = Depends(get_current_workspace_member)
+    member: WorkspaceMember = Depends(get_verified_workspace_member)
 ):
     """
     Approves the exact proposed write action and executes it with an issued cryptographic token.

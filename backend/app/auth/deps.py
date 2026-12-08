@@ -106,7 +106,30 @@ async def get_current_workspace_member(
             detail=f"Access denied: You are not a member of workspace '{target_workspace_id}'."
         )
 
+    if getattr(membership, "membership_status", "active") != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: Your workspace membership is '{membership.membership_status}'."
+        )
+
     return membership
+
+
+async def get_verified_workspace_member(
+    member: WorkspaceMember = Depends(get_current_workspace_member),
+    db: AsyncSession = Depends(get_db)
+) -> WorkspaceMember:
+    """
+    Ensures the active workspace is verified before permitting confidential integrations,
+    AI operations, approvals, or employee invitations.
+    """
+    ws = (await db.execute(select(Workspace).where(Workspace.id == member.workspace_id))).scalar_one_or_none()
+    if not ws or getattr(ws, "verification_status", "verified") != "verified":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization verification is pending. Complete domain ownership and authority verification before accessing operational resources."
+        )
+    return member
 
 def require_role(allowed_roles: list[str]):
     async def role_checker(
