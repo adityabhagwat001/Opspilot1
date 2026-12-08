@@ -75,7 +75,9 @@ async def test_viewer_role_cannot_approve_write():
             role="viewer",
             is_active=True
         )
+        from app.models.models import WorkspaceMember
         session.add(viewer)
+        session.add(WorkspaceMember(workspace_id="default-ops", user_id=user_id, role="viewer", membership_status="active"))
         await session.commit()
 
     token = create_access_token({"sub": user_id})

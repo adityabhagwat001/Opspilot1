@@ -66,6 +66,10 @@ async def setup_company_with_operator_and_admins(client: httpx.AsyncClient, name
     admin1_id = login_admin1.json()["user"]["id"]
     admin1_headers = {"Authorization": f"Bearer {admin1_token}", "X-Workspace-Id": ws_id}
 
+    # Verify organization before inviting employees
+    ver_res = await client.post("/api/company/verification/manual-verify", headers=admin1_headers, json={"justification": "test setup"})
+    assert ver_res.status_code == 200
+
     # 2. Admin 1 invites Operator 1
     op_email = f"operator-{uuid.uuid4().hex[:6]}@{name_prefix.lower()}.com"
     inv_op = (await client.post("/api/auth/invite", headers=admin1_headers, json={"email": op_email, "role": "operator"})).json()
