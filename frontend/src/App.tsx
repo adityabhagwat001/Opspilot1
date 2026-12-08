@@ -1,18 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
-import { DashboardPage } from './pages/DashboardPage';
-import { ChatPage } from './pages/ChatPage';
-import { ApprovalsPage } from './pages/ApprovalsPage';
-import { IntegrationsPage } from './pages/IntegrationsPage';
-import { GitHubDevOpsPage } from './pages/GitHubDevOpsPage';
-import { AuditPage } from './pages/AuditPage';
-import { CompanyManagementPage } from './pages/CompanyManagementPage';
 import { LoginPage } from './pages/LoginPage';
-import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { api } from './services/api';
 import { User } from './types';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
+const ApprovalsPage = lazy(() => import('./pages/ApprovalsPage').then((m) => ({ default: m.ApprovalsPage })));
+const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })));
+const GitHubDevOpsPage = lazy(() => import('./pages/GitHubDevOpsPage').then((m) => ({ default: m.GitHubDevOpsPage })));
+const AuditPage = lazy(() => import('./pages/AuditPage').then((m) => ({ default: m.AuditPage })));
+const CompanyManagementPage = lazy(() => import('./pages/CompanyManagementPage').then((m) => ({ default: m.CompanyManagementPage })));
+const AcceptInvitePage = lazy(() => import('./pages/AcceptInvitePage').then((m) => ({ default: m.AcceptInvitePage })));
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
@@ -125,7 +126,14 @@ export const App: React.FC = () => {
 
         <main className="flex-1">
           <ErrorBoundary>
-            <Routes>
+            <Suspense
+              fallback={
+                <div className="min-h-[60vh] flex items-center justify-center">
+                  <div className="w-8 h-8 border-4 border-emerald-500/20 border-t-emerald-400 rounded-full animate-spin"></div>
+                </div>
+              }
+            >
+              <Routes>
               <Route
                 path="/login"
                 element={
@@ -157,6 +165,7 @@ export const App: React.FC = () => {
                 <Route path="*" element={<Navigate to="/login" replace />} />
               )}
             </Routes>
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>

@@ -35,7 +35,14 @@ async def _register_and_login_company(client: httpx.AsyncClient, name_prefix: st
         "password": "StrongPassword123!",
     })
     assert login.status_code == 200
-    return login.json()["access_token"], ws_id
+    tok = login.json()["access_token"]
+    ver = await client.post(
+        "/api/company/verification/manual-verify",
+        json={"justification": "test setup"},
+        headers={"Authorization": f"Bearer {tok}", "X-Workspace-Id": ws_id},
+    )
+    assert ver.status_code == 200
+    return tok, ws_id
 
 
 @pytest.mark.asyncio
@@ -102,8 +109,10 @@ async def test_cross_company_and_operator_conversation_isolation_and_removal():
         assert (await client.patch(f"/api/chat/conversations/{conv_a}", json={"title": "hacked"}, headers=h_b)).status_code == 404
         assert (await client.delete(f"/api/chat/conversations/{conv_a}", headers=h_b)).status_code == 404
 
-        # Invite an operator in Company A
-        emp_email = f"op-{uuid.uuid4().hex[:8]}@alpha.internal"
+        # Invite an operator in Company A (using Company A's verified domain)
+        me_a = (await client.get("/api/company", headers=h_a)).json()
+        dom_a = me_a.get("official_domain") or "alpha.internal"
+        emp_email = f"op-{uuid.uuid4().hex[:8]}@{dom_a}"
         inv = await client.post("/api/auth/invite", json={"email": emp_email, "role": "operator"}, headers=h_a)
         assert inv.status_code == 200
         await client.post("/api/auth/register-invite", json={

@@ -14,6 +14,12 @@ if BACKEND_ROOT not in sys.path:
 # to guarantee zero contamination of the live production/development opspilot_system.db
 TEST_DB_PATH = os.path.join(BACKEND_ROOT, "test_opspilot.db").replace("\\", "/")
 TEST_OPS_DB_PATH = os.path.join(BACKEND_ROOT, "test_ops_data.db").replace("\\", "/")
+for _db_file in (TEST_DB_PATH, TEST_OPS_DB_PATH, f"{TEST_DB_PATH}-wal", f"{TEST_DB_PATH}-shm"):
+    if os.path.exists(_db_file):
+        try:
+            os.remove(_db_file)
+        except OSError:
+            pass
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB_PATH}"
 os.environ["OPS_DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_OPS_DB_PATH}"
 os.environ["ENVIRONMENT"] = "testing"
