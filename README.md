@@ -20,7 +20,7 @@ OpsPilot is a centralized enterprise AI operations assistant engineered for Agen
 | **Cryptographic Human Approval Boundary (HITL)** | **Verified Working** | All write mutations require unforgeable, 4-part HMAC-SHA256 tokens (`timestamp.action_hash.nonce.signature`) with 15-minute TTL. Single-use nonces prevent replay attacks. |
 | **Enterprise RBAC & Security** | **Verified Working** | JWT authentication with role-based access control (`admin`, `operator`, `viewer`) and cross-workspace tenant isolation (`default-ops`). |
 | **Dashboard UI & Simplified Plain-Text Cards** | **Verified Working** | Production React 19 UI with real-time telemetry, clear connection statuses, and human-readable Approval Cards detailing: *What is the Issue?*, *Proposed AI Solution*, and *How It Was Solved & Changes Applied*. |
-| **Automated Test Coverage** | **Verified Working** | **38 of 38 automated integration and regression tests passing (100%)** across 5 test suites. |
+| **Automated Test Coverage** | **Verified Working** | Automated integration, security, and truthfulness test suites covering RBAC, multi-tenant isolation, LangGraph routing, MCP envelopes, and Approval Center execution. |
 
 ---
 
@@ -44,6 +44,11 @@ OpsPilot is a centralized enterprise AI operations assistant engineered for Agen
 
 3. **Grounded Fact Retrieval & Real-Time State Tracking**:
    Read tools execute immediately and return verified live state. All operations are logged to a tamper-evident **Enterprise Audit Trail**.
+
+4. **Operational Truthfulness, Workspace Isolation & Execution Integrity**:
+   - **Typed MCP Result Envelopes**: Distinguishes `SUCCESS_WITH_DATA`, `SUCCESS_EMPTY`, `UNAUTHORIZED`, `NOT_CONNECTED`, `RATE_LIMITED`, `FORBIDDEN`, and `FAILED` with `http_status` and `data_completeness` — unsuccessful or zero-repository inspections never report healthy status.
+   - **Deterministic Write-Intent Guard & Read-Only Failure Diagnosis**: Failure inquiries route to `diagnose_failed_operation` (read-only inspection of `ApprovalRequest` history), and non-write intents are blocked from staging write approvals.
+   - **Workspace-Scoped HMAC & Truthful UI Sync**: Approval tokens bind `workspace_id` end-to-end across `ApprovalService`, `MCPToolRouter`, and FastMCP servers; GitHub API write failures (`401`/`403`/`404`/`422`/`429`) and frontend Approval Center / Chat UI cards truthfully reflect `succeeded` vs `failed` outcomes.
 
 ---
 
@@ -125,17 +130,17 @@ Frontend will start at `http://localhost:5173`.
 
 ## Running Automated Tests
 
-OpsPilot includes **38 automated pytest integration and regression tests** with 100% pass rate:
+OpsPilot includes comprehensive automated `pytest` integration, security, and operational truthfulness suites:
 ```powershell
 .\.venv\Scripts\pytest.exe -v backend/tests
 ```
 
-### Test Suite Inventory:
-1. `backend/tests/test_approval_security.py` (5 tests): Deterministic SHA-256 action hashing, parameter tampering detection, forged token rejection, genuine token verification, approval lifecycle.
-2. `backend/tests/test_github_intelligence.py` (6 tests): GitHub account telemetry, repository discovery & monitoring toggle, webhook signature validation, failure detection, AI error analysis, patch proposal generation, PR execution, health telemetry.
-3. `backend/tests/test_langgraph_agent.py` (8 tests): Read tool routing, write interrupt boundaries, greeting handling, out-of-scope query handling, contextual issue creation, safe SQL database queries, database schema inspection, GitHub activities query.
-4. `backend/tests/test_mcp_servers.py` (13 tests): FastMCP tool discovery across PostgreSQL, Productivity, and GitHub servers; schema inspection; safe SQL queries; dangerous DDL/DML rejection; database health latency ping; email & calendar approval gates.
-5. `backend/tests/test_rbac_and_replay_boundary.py` (6 tests): 401 unauthenticated protection, viewer write prohibition, workspace isolation, single-use nonce replay defense, parameter modification invalidation.
+### Key Test Suites:
+1. `backend/tests/test_truthfulness_phase1.py` – `test_truthfulness_phase4_github_writes.py`: Typed MCP result states, zero-repo honesty, read-only failure diagnosis, write-intent guards, workspace-scoped HMAC approvals, and GitHub HTTP error classification (`401`/`403`/`404`/`422`).
+2. `backend/tests/test_conversation_lifecycle_and_scenarios.py`: Multi-turn conversation persistence, cross-company/operator isolation, and predefined scenario approval gates.
+3. `backend/tests/test_approval_security.py` & `backend/tests/test_rbac_and_replay_boundary.py`: SHA-256 action hashing, parameter tampering detection, single-use nonce replay defense, and RBAC enforcement.
+4. `backend/tests/test_langgraph_agent.py` & `backend/tests/test_mcp_servers.py`: LangGraph intent routing, write interrupt boundaries, FastMCP tool discovery, and read-only SQL validation.
+5. `backend/tests/test_phase1_immediate_security.py` – `test_phase7_scalability_quotas.py`: Enterprise RBAC, workspace isolation, database encryption, monitoring/backups, and scalability quotas.
 
 ---
 
