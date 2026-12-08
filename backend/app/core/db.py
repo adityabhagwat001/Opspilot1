@@ -101,13 +101,31 @@ async def init_system_db():
                 ("users", "account_status", "VARCHAR(30) DEFAULT 'active'"),
                 ("users", "company_name", "VARCHAR(100)"),
                 ("users", "token_version", "INTEGER DEFAULT 1"),
+                ("users", "mfa_enabled", "BOOLEAN DEFAULT 0"),
+                ("users", "mfa_secret_encrypted", "TEXT"),
+                ("users", "mfa_recovery_codes_json", "TEXT"),
                 ("users", "last_login_at", "DATETIME"),
                 ("users", "updated_at", "DATETIME"),
                 ("workspaces", "company_email", "VARCHAR(150)"),
                 ("workspaces", "website", "VARCHAR(255)"),
                 ("workspaces", "industry", "VARCHAR(100)"),
+                ("workspaces", "official_domain", "VARCHAR(150)"),
+                ("workspaces", "verification_status", "VARCHAR(30) DEFAULT 'verified'"),
+                ("workspaces", "verified_at", "DATETIME"),
+                ("workspaces", "admin_authority_verified", "BOOLEAN DEFAULT 0"),
+                ("workspaces", "owner_user_id", "VARCHAR(50)"),
                 ("workspaces", "status", "VARCHAR(30) DEFAULT 'active'"),
                 ("workspaces", "updated_at", "DATETIME"),
+                ("workspace_members", "membership_status", "VARCHAR(30) DEFAULT 'active'"),
+                ("workspace_members", "invited_by_user_id", "VARCHAR(50)"),
+                ("workspace_members", "joined_at", "DATETIME"),
+                ("workspace_members", "deactivated_at", "DATETIME"),
+                ("workspace_members", "deactivated_by_user_id", "VARCHAR(50)"),
+                ("workspace_members", "deactivation_reason", "VARCHAR(255)"),
+                ("workspace_invitations", "employee_name", "VARCHAR(100)"),
+                ("workspace_invitations", "hr_record_confirmed", "BOOLEAN DEFAULT 0"),
+                ("workspace_invitations", "accepted_at", "DATETIME"),
+                ("workspace_invitations", "revoked_at", "DATETIME"),
                 ("workspace_invitations", "token_hash", "VARCHAR(64)")
             ]:
                 try:
@@ -118,6 +136,8 @@ async def init_system_db():
                 sync_conn.execute(text("UPDATE users SET is_verified = 1 WHERE is_verified IS NULL OR email IN ('admin@opspilot.internal', 'operator@opspilot.internal')"))
                 sync_conn.execute(text("UPDATE users SET account_status = 'active' WHERE account_status IS NULL"))
                 sync_conn.execute(text("UPDATE workspaces SET status = 'active' WHERE status IS NULL"))
+                sync_conn.execute(text("UPDATE workspaces SET verification_status = 'verified' WHERE verification_status IS NULL"))
+                sync_conn.execute(text("UPDATE workspace_members SET membership_status = 'active' WHERE membership_status IS NULL"))
             except Exception:
                 pass
         await conn.run_sync(_migrate)

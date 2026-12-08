@@ -37,6 +37,9 @@ class User(Base):
     account_status: Mapped[str] = mapped_column(String(30), default="active")  # active, inactive, suspended
     company_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, default=1)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_secret_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mfa_recovery_codes_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_login_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
@@ -50,9 +53,26 @@ class Workspace(Base):
     company_email: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     website: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     industry: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    official_domain: Mapped[Optional[str]] = mapped_column(String(150), nullable=True, index=True)
+    verification_status: Mapped[str] = mapped_column(String(30), default="verified")  # pending, verified, rejected, suspended
+    verified_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    admin_authority_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner_user_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="active")  # active, suspended
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
+
+class OrganizationDomain(Base):
+    __tablename__ = "organization_domains"
+
+    id: Mapped[str] = mapped_column(String(50), primary_key=True, default=generate_uuid)
+    workspace_id: Mapped[str] = mapped_column(String(50), ForeignKey("workspaces.id"), nullable=False, index=True)
+    domain: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    verification_status: Mapped[str] = mapped_column(String(30), default="pending")  # pending, verified, rejected, revoked
+    verification_method: Mapped[str] = mapped_column(String(30), default="dns_txt")  # dns_txt, manual
+    dns_challenge_token: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True)
+    verified_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
 
 class WorkspaceMember(Base):
     __tablename__ = "workspace_members"
@@ -61,20 +81,30 @@ class WorkspaceMember(Base):
     workspace_id: Mapped[str] = mapped_column(String(50), ForeignKey("workspaces.id"), nullable=False)
     user_id: Mapped[str] = mapped_column(String(50), ForeignKey("users.id"), nullable=False)
     role: Mapped[str] = mapped_column(String(20), default="operator")
+    membership_status: Mapped[str] = mapped_column(String(30), default="active")  # active, suspended, deactivated
+    invited_by_user_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    joined_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utc_now)
+    deactivated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    deactivated_by_user_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    deactivation_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
 class WorkspaceInvitation(Base):
     __tablename__ = "workspace_invitations"
 
     id: Mapped[str] = mapped_column(String(50), primary_key=True, default=generate_uuid)
     workspace_id: Mapped[str] = mapped_column(String(50), ForeignKey("workspaces.id"), nullable=False)
+    employee_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     email: Mapped[str] = mapped_column(String(150), index=True, nullable=False)
     role: Mapped[str] = mapped_column(String(20), default="operator")
-    invitation_token: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
-    token_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    invitation_token: Mapped[Optional[str]] = mapped_column(String(100), unique=True, index=True, nullable=True)
+    token_hash: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True, nullable=True)
     invited_by_user_id: Mapped[str] = mapped_column(String(50), ForeignKey("users.id"), nullable=False)
+    hr_record_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, accepted, expired, revoked
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
     expires_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    accepted_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
 
 class IntegrationConnection(Base):
     __tablename__ = "integration_connections"
@@ -451,4 +481,21 @@ class RevokedToken(Base):
     user_id: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
     expires_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
     revoked_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(50), primary_key=True, default=generate_uuid)
+    user_id: Mapped[str] = mapped_column(String(50), ForeignKey("users.id"), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(String(50), ForeignKey("workspaces.id"), nullable=False, index=True)
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    mfa_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    revoked_reason: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utc_now)
+    last_used_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
 
