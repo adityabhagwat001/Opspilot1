@@ -708,7 +708,7 @@ async def invite_employee(
         employee_name=payload.employee_name.strip() if payload.employee_name else None,
         email=clean_email,
         role=assigned_role,
-        invitation_token=None,
+        invitation_token=f"sha256:{t_hash[:32]}",
         token_hash=t_hash,
         invited_by_user_id=user.id,
         hr_record_confirmed=bool(payload.hr_record_confirmed),
@@ -1193,21 +1193,37 @@ async def refresh_access_token(
         raise HTTPException(status_code=403, detail="Session is no longer authorized.")
 
     new_refresh = create_refresh_token()
-    sess.refresh_token_hash = hash_token(new_refresh)
-    sess.last_used_at = utc_now()
+    now = utc_now()
+    sess.revoked_at = now
+    sess.revoked_reason = "rotated"
+    sess.last_used_at = now
+
+    new_sess_id = f"sess-{uuid.uuid4().hex[:12]}"
+    db.add(AuthSession(
+        id=new_sess_id,
+        user_id=user.id,
+        workspace_id=sess.workspace_id,
+        refresh_token_hash=hash_token(new_refresh),
+        mfa_verified=sess.mfa_verified,
+        user_agent=request.headers.get("user-agent", "")[:250] if request else sess.user_agent,
+        ip_address=request.client.host if (request and request.client) else sess.ip_address,
+        expires_at=now + datetime.timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        created_at=now,
+        last_used_at=now,
+    ))
     access_token = create_access_token({
         "sub": user.id,
         "email": user.email,
         "role": mem.role,
         "workspace_id": sess.workspace_id,
-        "sid": sess.id,
+        "sid": new_sess_id,
         "tv": getattr(user, "token_version", 1) or 1,
     })
     await db.commit()
     return {
         "access_token": access_token,
         "refresh_token": new_refresh,
-        "session_id": sess.id,
+        "session_id": new_sess_id,
         "token_type": "bearer",
     }
 

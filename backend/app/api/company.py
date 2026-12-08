@@ -276,8 +276,9 @@ async def resend_invitation(
         raise HTTPException(status_code=400, detail="Cannot resend an already accepted invitation.")
 
     new_token = secrets.token_urlsafe(32)
-    inv.token_hash = hash_token(new_token)
-    inv.invitation_token = None
+    t_hash = hash_token(new_token)
+    inv.token_hash = t_hash
+    inv.invitation_token = f"sha256:{t_hash[:32]}"
     inv.status = "pending"
     inv.revoked_at = None
     inv.expires_at = utc_now() + datetime.timedelta(hours=settings.INVITATION_EXPIRE_HOURS)
