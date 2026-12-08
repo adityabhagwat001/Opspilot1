@@ -41,8 +41,39 @@ apiClient.interceptors.request.use((config) => {
 
 export const api = {
   // Auth
-  login: async (email: string, password: string): Promise<{ access_token: string; user: User }> => {
-    const res = await apiClient.post('/auth/login', { email, password });
+  login: async (email: string, password: string, totp_code?: string): Promise<{
+    access_token: string;
+    refresh_token?: string;
+    session_id?: string;
+    mfa_required?: boolean;
+    mfa_challenge_token?: string;
+    user: User;
+  }> => {
+    const res = await apiClient.post('/auth/login', { email, password, totp_code });
+    return res.data;
+  },
+  verifyMfaChallenge: async (mfa_challenge_token: string, totp_code?: string, recovery_code?: string) => {
+    const res = await apiClient.post('/auth/mfa/challenge', { mfa_challenge_token, totp_code, recovery_code });
+    return res.data;
+  },
+  enrollMfa: async (): Promise<{ status: string; secret: string; otpauth_uri: string }> => {
+    const res = await apiClient.post('/auth/mfa/enroll');
+    return res.data;
+  },
+  verifyMfaSetup: async (code: string): Promise<{ status: string; message: string; recovery_codes: string[] }> => {
+    const res = await apiClient.post('/auth/mfa/verify-setup', { code });
+    return res.data;
+  },
+  disableMfa: async (code: string): Promise<{ status: string; message: string }> => {
+    const res = await apiClient.post('/auth/mfa/disable', { code });
+    return res.data;
+  },
+  getSessions: async () => {
+    const res = await apiClient.get('/auth/sessions');
+    return res.data;
+  },
+  revokeSession: async (sessionId: string) => {
+    const res = await apiClient.delete(`/auth/sessions/${sessionId}`);
     return res.data;
   },
   logout: async (): Promise<{ status: string; message: string }> => {
@@ -62,12 +93,23 @@ export const api = {
     company_name: string;
     company_email?: string;
     company_website?: string;
+    official_domain?: string;
     industry?: string;
     admin_full_name: string;
     admin_email: string;
     password: string;
     confirm_password: string;
-  }): Promise<{ status: string; message: string; workspace_id: string; admin_user_id: string; verification_token: string; verification_url: string }> => {
+  }): Promise<{
+    status: string;
+    message: string;
+    workspace_id: string;
+    admin_user_id: string;
+    official_domain?: string;
+    verification_status?: string;
+    dns_challenge_token?: string;
+    verification_token?: string;
+    verification_url?: string;
+  }> => {
     const res = await apiClient.post('/auth/register/company', data);
     return res.data;
   },
@@ -91,8 +133,32 @@ export const api = {
     const res = await apiClient.post('/auth/reset-password', data);
     return res.data;
   },
-  inviteEmployee: async (email: string, role: string = 'operator'): Promise<{ status: string; message: string; invitation_token: string; invite_url: string }> => {
-    const res = await apiClient.post('/auth/invite', { email, role });
+  inviteEmployee: async (
+    email: string,
+    role: string = 'operator',
+    employee_name?: string,
+    hr_record_confirmed: boolean = false
+  ): Promise<{ status: string; message: string; invitation_id?: string; expires_at?: string }> => {
+    const res = await apiClient.post('/auth/invite', {
+      email,
+      role,
+      employee_name,
+      hr_record_confirmed,
+    });
+    return res.data;
+  },
+  validateInvite: async (token: string): Promise<{
+    valid: boolean;
+    invitation_id: string;
+    organization_name: string;
+    organization_id: string;
+    invited_email: string;
+    employee_name?: string;
+    assigned_role: string;
+    expires_at: string;
+    existing_user: boolean;
+  }> => {
+    const res = await apiClient.get('/auth/invite/validate', { params: { token } });
     return res.data;
   },
   registerInvite: async (data: {
@@ -140,6 +206,38 @@ export const api = {
   },
   revokeInvitation: async (invitationId: string): Promise<{ status: string; message: string }> => {
     const res = await apiClient.delete(`/company/invitations/${invitationId}`);
+    return res.data;
+  },
+  resendInvitation: async (invitationId: string): Promise<{ status: string; message: string; expires_at: string }> => {
+    const res = await apiClient.post(`/company/invitations/${invitationId}/resend`);
+    return res.data;
+  },
+  suspendMember: async (memberId: string, reason?: string) => {
+    const res = await apiClient.post(`/company/members/${memberId}/suspend`, { reason });
+    return res.data;
+  },
+  reactivateMember: async (memberId: string) => {
+    const res = await apiClient.post(`/company/members/${memberId}/reactivate`);
+    return res.data;
+  },
+  transferOwnership: async (target_member_id: string) => {
+    const res = await apiClient.post('/company/transfer-ownership', { target_member_id });
+    return res.data;
+  },
+  getOrgVerification: async () => {
+    const res = await apiClient.get('/company/verification');
+    return res.data;
+  },
+  addOrgDomain: async (domain: string) => {
+    const res = await apiClient.post('/company/domains', { domain });
+    return res.data;
+  },
+  verifyOrgDns: async (domain_id?: string) => {
+    const res = await apiClient.post('/company/verification/dns-verify', { domain_id });
+    return res.data;
+  },
+  manualVerifyOrg: async (justification?: string) => {
+    const res = await apiClient.post('/company/verification/manual-verify', { justification });
     return res.data;
   },
 

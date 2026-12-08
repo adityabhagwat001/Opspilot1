@@ -9,6 +9,7 @@ import { GitHubDevOpsPage } from './pages/GitHubDevOpsPage';
 import { AuditPage } from './pages/AuditPage';
 import { CompanyManagementPage } from './pages/CompanyManagementPage';
 import { LoginPage } from './pages/LoginPage';
+import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { api } from './services/api';
 import { User } from './types';
@@ -131,6 +132,7 @@ export const App: React.FC = () => {
                   user ? <Navigate to="/" replace /> : <LoginPage onLoginSuccess={handleLoginSuccess} />
                 }
               />
+              <Route path="/accept-invite" element={<AcceptInvitePage />} />
               {user ? (
                 <>
                   <Route path="/" element={<DashboardPage />} />

@@ -24,7 +24,7 @@ interface LoginPageProps {
   onLoginSuccess: (user: User, token: string) => void;
 }
 
-type AuthMode = 'signin' | 'register_company' | 'forgot' | 'reset';
+type AuthMode = 'signin' | 'register_company' | 'forgot' | 'reset' | 'mfa';
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const navigate = useNavigate();
@@ -44,6 +44,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [industry, setIndustry] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [inviteToken, setInviteToken] = useState('');
+  const [mfaChallengeToken, setMfaChallengeToken] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [dnsChallenge, setDnsChallenge] = useState<{ domain?: string; token?: string } | null>(null);
 
   // Password visibility
   const [showPassword, setShowPassword] = useState(false);
@@ -70,9 +73,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
       setMode('reset');
       setSuccess('Password reset token verified. Please enter your new password.');
     } else if (iToken) {
-      setInviteToken(iToken);
-      setMode('register_company');
-      setSuccess('Company employee invitation detected. Set up your account credentials below.');
+      navigate(`/accept-invite?token=${encodeURIComponent(iToken)}`, { replace: true });
     }
   }, [searchParams]);
 
@@ -113,6 +114,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
       setIsLoading(true);
       try {
         const data = await api.login(email.trim(), password);
+        if (data.mfa_required && data.mfa_challenge_token) {
+          setMfaChallengeToken(data.mfa_challenge_token);
+          setMode('mfa');
+          setInfoNotice('Multi-factor authentication required. Enter your 6-digit authenticator code or recovery code.');
+          return;
+        }
         localStorage.setItem('opspilot_token', data.access_token);
         onLoginSuccess(data.user, data.access_token);
         navigate('/');
@@ -127,6 +134,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         } else {
           setError(err?.response?.data?.detail || 'Authentication failed. Please check your credentials.');
         }
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // 1b. MFA Challenge Verification
+    if (mode === 'mfa') {
+      setIsLoading(true);
+      try {
+        const code = totpCode.trim();
+        const isRecovery = code.includes('-');
+        const data = await api.verifyMfaChallenge(
+          mfaChallengeToken,
+          isRecovery ? undefined : code,
+          isRecovery ? code : undefined
+        );
+        localStorage.setItem('opspilot_token', data.access_token);
+        onLoginSuccess(data.user, data.access_token);
+        navigate('/');
+      } catch (err: any) {
+        setError(err?.response?.data?.detail || 'Invalid MFA or recovery code.');
       } finally {
         setIsLoading(false);
       }
@@ -188,6 +217,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             confirm_password: confirmPassword
           });
           setSuccess(res.message || 'Company workspace and administrator account registered. Please verify your email to activate.');
+          if (res.dns_challenge_token && res.official_domain) {
+            setDnsChallenge({ domain: res.official_domain, token: res.dns_challenge_token });
+          }
           if (res.verification_url) {
             setVerificationUrl(res.verification_url);
           }
@@ -370,6 +402,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
 
         {/* Form Fields */}
         <form onSubmit={handleSubmit} className="space-y-4">
+          {dnsChallenge && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+              <div className="font-semibold">Domain Ownership DNS TXT Verification</div>
+              <div>Add TXT record at <code className="text-emerald-300">_opspilot-verify.{dnsChallenge.domain}</code>:</div>
+              <div className="font-mono break-all bg-slate-950 p-1.5 rounded text-emerald-300">{dnsChallenge.token}</div>
+            </div>
+          )}
+          {mode === 'mfa' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Authenticator Code (6 digits) or Recovery Code
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="input-mfa-code"
+                  type="text"
+                  required
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="123456 or ABCD-1234"
+                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
           {/* ========================================================= */}
           {/* REGISTER COMPANY FORM FIELDS                              */}
           {/* ========================================================= */}
