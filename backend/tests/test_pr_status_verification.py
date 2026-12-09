@@ -328,11 +328,19 @@ async def test_webhook_pull_request_closed_merged_updates_proposal():
                 "merged": True
             }
         }
+        import hmac, hashlib
+        from app.core.config import settings
         raw_body = json.dumps(webhook_payload).encode("utf-8")
+        sig = "sha256=" + hmac.new(
+            (settings.GITHUB_WEBHOOK_SECRET or "").encode("utf-8"),
+            raw_body,
+            hashlib.sha256,
+        ).hexdigest()
         headers = {
             "Content-Type": "application/json",
             "X-GitHub-Event": "pull_request",
-            "X-GitHub-Delivery": str(uuid.uuid4())
+            "X-GitHub-Delivery": str(uuid.uuid4()),
+            "X-Hub-Signature-256": sig,
         }
 
         async with AsyncClient(transport=transport, base_url="http://test") as client:

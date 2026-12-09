@@ -1060,6 +1060,10 @@ async def list_repositories(
                 "default_branch": m.default_branch or "main",
                 "private": False,
                 "is_monitored": m.is_monitored,
+                "can_push": False,
+                "can_pull": True,
+                "permission_level": "read_only",
+                "permission_label": "Read-Only (Cached)",
                 "health_score": m.health_score or 100.0,
                 "last_synced_at": m.last_synced_at.isoformat() + "Z" if m.last_synced_at else None
             })
@@ -1090,6 +1094,10 @@ async def list_repositories(
                 "default_branch": r.get("default_branch", "main"),
                 "private": False,
                 "is_monitored": True,
+                "can_push": False,
+                "can_pull": True,
+                "permission_level": "read_only",
+                "permission_label": "Read-Only (Public)",
                 "health_score": 100.0,
                 "last_synced_at": datetime.datetime.now(datetime.timezone.utc).isoformat() + "Z"
             })

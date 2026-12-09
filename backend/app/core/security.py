@@ -62,6 +62,46 @@ def hash_token(raw_token: str) -> str:
     return hashlib.sha256((raw_token or "").strip().encode("utf-8")).hexdigest()
 
 
+def create_refresh_token() -> str:
+    """Generates a cryptographically random opaque refresh token."""
+    import secrets
+    return secrets.token_urlsafe(48)
+
+
+def create_mfa_challenge_token(user_id: str, workspace_id: str) -> str:
+    """Creates a short-lived (5 minute) pending-MFA challenge JWT."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    payload = {
+        "sub": user_id,
+        "ws": workspace_id,
+        "purpose": "mfa_challenge",
+        "iat": now,
+        "exp": now + datetime.timedelta(minutes=5),
+        "iss": JWT_ISSUER,
+        "aud": JWT_AUDIENCE,
+        "jti": str(uuid.uuid4()),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def decode_mfa_challenge_token(token: str) -> Optional[dict]:
+    """Validates a short-lived MFA challenge token."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+            options={"require": ["exp", "iat", "sub", "jti"]},
+        )
+        if payload.get("purpose") != "mfa_challenge":
+            return None
+        return payload
+    except Exception:
+        return None
+
+
 def compute_action_hash(tool_name: str, arguments: Dict[str, Any]) -> str:
     """
     Computes deterministic SHA256 hash of canonical tool arguments.

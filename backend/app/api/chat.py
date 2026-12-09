@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 from app.core.db import get_db
-from app.auth.deps import get_current_user, get_current_workspace_member
+from app.auth.deps import get_current_user, get_current_workspace_member, get_verified_workspace_member
 from app.models.models import (
     User,
     AgentConversation,
@@ -216,7 +216,7 @@ async def send_message(
     payload: ChatMessageRequest,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
-    member: WorkspaceMember = Depends(get_current_workspace_member)
+    member: WorkspaceMember = Depends(get_verified_workspace_member)
 ):
     """
     Send a message to the AI operations agent.

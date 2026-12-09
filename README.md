@@ -126,6 +126,18 @@ npm run dev
 ```
 Frontend will start at `http://localhost:5173`.
 
+### 6. Development & Demo Verification Workflow (No Real Corporate Email/DNS Required)
+When `ENVIRONMENT=development` (or `demo`) with `EMAIL_PROVIDER=local_inbox` and `DNS_VERIFICATION_PROVIDER=simulated`:
+- **Local Verification Inbox**: Open `http://localhost:5173/dev-inbox` (or click the link in the top Development/Demo banner) to inspect verification emails, employee invitations, and password reset links.
+- **Simulated DNS Verification**: Register demo organizations using reserved domains (`.example`, `.test`, `.internal`, `.local`), verify your email in `/dev-inbox`, sign in, and open **Company Management → Organization Verification** to click **`[Dev/Demo] Publish to Simulated DNS`** and **`Verify DNS TXT`**.
+- **Seed Two Demo Organizations** (`Acme Technologies Demo` at `acme.example` and `Nova Systems Demo` at `nova.example` with Admin, Operator, and Viewer accounts; default password `DemoOpsPass123!`):
+  ```powershell
+  .\.venv\Scripts\python.exe scripts/seed_demo_orgs.py
+  # To reset and recreate demo organizations:
+  .\.venv\Scripts\python.exe scripts/seed_demo_orgs.py --reset
+  ```
+- **Production Security Enforcement**: Setting `ENVIRONMENT=production` requires `EMAIL_PROVIDER=smtp` and `DNS_VERIFICATION_PROVIDER=live_dns` (startup fails fast otherwise, and `/api/dev/*` + demo seeding are disabled).
+
 ---
 
 ## Running Automated Tests

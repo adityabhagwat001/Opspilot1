@@ -14,7 +14,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="allow")
     
     PROJECT_NAME: str = "OpsPilot Enterprise AI Platform"
-    ENVIRONMENT: str = "development"
+    ENVIRONMENT: str = "development"  # development | demo | testing | production
+    EMAIL_PROVIDER: str = "local_inbox"  # local_inbox | mailpit | smtp
+    DNS_VERIFICATION_PROVIDER: str = "simulated"  # simulated | live_dns
+    MAILPIT_SMTP_HOST: str = "127.0.0.1"
+    MAILPIT_SMTP_PORT: int = 1025
     LOG_LEVEL: str = "INFO"
     
     # Security & Encryption
@@ -23,7 +27,10 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: Optional[str] = ""
     ENCRYPTION_PREVIOUS_KEYS: Optional[str] = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # Short-lived 60-minute access tokens
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    INVITATION_EXPIRE_HOURS: int = 24
+    ALLOW_PUBLIC_INDIVIDUAL_REGISTRATION: bool = False
     APPROVAL_EXPIRE_MINUTES: int = 15  # 15 minutes window
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -54,6 +61,22 @@ class Settings(BaseSettings):
         return (self.ENVIRONMENT or "").strip().lower() == "production"
 
     @property
+    def is_dev_or_demo(self) -> bool:
+        return (self.ENVIRONMENT or "").strip().lower() in ("development", "demo", "dev", "local")
+
+    @property
+    def effective_email_provider(self) -> str:
+        if self.is_production:
+            return "smtp"
+        return (self.EMAIL_PROVIDER or "local_inbox").strip().lower()
+
+    @property
+    def effective_dns_provider(self) -> str:
+        if self.is_production:
+            return "live_dns"
+        return (self.DNS_VERIFICATION_PROVIDER or "simulated").strip().lower()
+
+    @property
     def allowed_origins_list(self) -> list[str]:
         origins = [o.strip() for o in (self.ALLOWED_ORIGINS or "").split(",") if o.strip()]
         if self.is_production:
@@ -61,9 +84,17 @@ class Settings(BaseSettings):
         return origins or ["http://localhost:5173"]
 
     def validate_production_security(self) -> None:
-        """Fail fast in production if insecure default or weak secrets are configured."""
+        """Fail fast in production if insecure default secrets or dev-only providers are configured."""
         if not self.is_production:
             return
+        if (self.EMAIL_PROVIDER or "").strip().lower() in ("local_inbox", "simulated", "mock", "mailpit"):
+            raise RuntimeError(
+                f"SECURITY_MISCONFIGURATION: EMAIL_PROVIDER='{self.EMAIL_PROVIDER}' is not permitted in production. Configure 'smtp'."
+            )
+        if (self.DNS_VERIFICATION_PROVIDER or "").strip().lower() in ("simulated", "mock", "dev"):
+            raise RuntimeError(
+                f"SECURITY_MISCONFIGURATION: DNS_VERIFICATION_PROVIDER='{self.DNS_VERIFICATION_PROVIDER}' is not permitted in production. Configure 'live_dns'."
+            )
         insecure_defaults = {
             "opspilot_super_secret_enterprise_jwt_key_change_in_production_32chars",
             "opspilot_super_secret_enterprise_jwt_key_32chars",

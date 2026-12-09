@@ -41,6 +41,8 @@ token.json
 # Temporary scratch & backups
 scratch/
 backups/
+backend/dev_inbox.json
+backend/dev_dns_records.json
 
 # Logs
 *.log

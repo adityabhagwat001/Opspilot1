@@ -6,7 +6,9 @@ export interface User {
   account_type?: 'individual' | 'company' | 'company_employee';
   company_name?: string;
   workspace_id?: string;
+  workspace_verification_status?: string;
   is_verified?: boolean;
+  mfa_enabled?: boolean;
   permissions?: string[];
 }
 
@@ -391,8 +393,14 @@ export interface CompanyDetails {
   company_email?: string;
   website?: string;
   industry?: string;
+  official_domain?: string;
+  verification_status?: string;
+  verified_at?: string | null;
+  admin_authority_verified?: boolean;
+  owner_user_id?: string | null;
   status: string;
   member_count: number;
+  suspended_count?: number;
   pending_invites_count: number;
   created_at?: string;
 }
@@ -403,19 +411,51 @@ export interface CompanyMember {
   full_name: string;
   email: string;
   role: 'admin' | 'operator' | 'viewer';
+  membership_status?: 'active' | 'suspended' | 'deactivated';
   account_type?: string;
   account_status?: string;
   is_verified?: boolean;
+  mfa_enabled?: boolean;
+  joined_at?: string | null;
+  deactivated_at?: string | null;
+  deactivation_reason?: string | null;
   last_login_at?: string | null;
 }
 
 export interface WorkspaceInvitationItem {
   id: string;
+  employee_name?: string | null;
   email: string;
   role: string;
+  hr_record_confirmed?: boolean;
   status: string;
   created_at: string;
   expires_at: string;
+}
+
+export interface OrganizationDomainItem {
+  id: string;
+  domain: string;
+  verification_status: string;
+  verification_method: string;
+  dns_challenge_token?: string | null;
+  txt_record_host: string;
+  is_reserved_demo_domain?: boolean;
+  verified_at?: string | null;
+}
+
+export interface AuthSessionItem {
+  id: string;
+  workspace_id: string;
+  mfa_verified: boolean;
+  user_agent?: string | null;
+  ip_address?: string | null;
+  created_at?: string | null;
+  last_used_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  revoked_reason?: string | null;
+  is_active: boolean;
 }
 
 export interface UserWorkspace {
