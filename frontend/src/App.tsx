@@ -1,5 +1,5 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { LoginPage } from './pages/LoginPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -14,11 +14,17 @@ const GitHubDevOpsPage = lazy(() => import('./pages/GitHubDevOpsPage').then((m) 
 const AuditPage = lazy(() => import('./pages/AuditPage').then((m) => ({ default: m.AuditPage })));
 const CompanyManagementPage = lazy(() => import('./pages/CompanyManagementPage').then((m) => ({ default: m.CompanyManagementPage })));
 const AcceptInvitePage = lazy(() => import('./pages/AcceptInvitePage').then((m) => ({ default: m.AcceptInvitePage })));
+const DevInboxPage = lazy(() => import('./pages/DevInboxPage').then((m) => ({ default: m.DevInboxPage })));
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
+  const [devEnv, setDevEnv] = useState<{ is_dev_or_demo: boolean; email_provider: string; dns_provider: string } | null>(null);
+
+  useEffect(() => {
+    void api.getDevEnvironment().then(setDevEnv).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -116,6 +122,17 @@ export const App: React.FC = () => {
   return (
     <Router>
       <div className="min-h-screen bg-[#070b14] flex flex-col text-slate-100">
+        {devEnv?.is_dev_or_demo && (
+          <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-1.5 text-center text-xs text-amber-200 flex flex-wrap items-center justify-center gap-3">
+            <span className="font-semibold">Development / Demo Environment — Simulated Verification</span>
+            <span className="text-amber-300/80">
+              (Email: {devEnv.email_provider} • DNS: {devEnv.dns_provider})
+            </span>
+            <Link to="/dev-inbox" className="underline text-emerald-300 hover:text-emerald-200 font-medium">
+              Open Local Verification Inbox
+            </Link>
+          </div>
+        )}
         {user && (
           <Navbar
             user={user}
@@ -141,6 +158,7 @@ export const App: React.FC = () => {
                 }
               />
               <Route path="/accept-invite" element={<AcceptInvitePage />} />
+              <Route path="/dev-inbox" element={<DevInboxPage />} />
               {user ? (
                 <>
                   <Route path="/" element={<DashboardPage />} />

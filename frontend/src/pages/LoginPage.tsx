@@ -1,17 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { 
-  Terminal, 
-  Lock, 
-  Mail, 
-  User as UserIcon, 
-  Building2, 
-  ArrowRight, 
-  Loader2, 
-  Eye, 
-  EyeOff, 
-  CheckCircle2, 
-  AlertCircle, 
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import {
+  Terminal,
+  Lock,
+  Mail,
+  User as UserIcon,
+  Building2,
+  ArrowRight,
+  Loader2,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
   KeyRound,
   RefreshCw,
   Globe,
@@ -24,7 +24,7 @@ interface LoginPageProps {
   onLoginSuccess: (user: User, token: string) => void;
 }
 
-type AuthMode = 'signin' | 'register_company' | 'forgot' | 'reset' | 'mfa';
+type AuthMode = 'signin' | 'register_company' | 'forgot' | 'reset' | 'mfa' | 'onboarding';
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const navigate = useNavigate();
@@ -46,7 +46,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [inviteToken, setInviteToken] = useState('');
   const [mfaChallengeToken, setMfaChallengeToken] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [dnsChallenge, setDnsChallenge] = useState<{ domain?: string; token?: string } | null>(null);
+  const [dnsChallenge, setDnsChallenge] = useState<{ domain?: string; token?: string; isReservedDemo?: boolean } | null>(null);
+  const [isDevOrDemo, setIsDevOrDemo] = useState(false);
+
+  useEffect(() => {
+    void api.getDevEnvironment().then((env) => setIsDevOrDemo(Boolean(env?.is_dev_or_demo))).catch(() => { });
+  }, []);
 
   // Password visibility
   const [showPassword, setShowPassword] = useState(false);
@@ -99,6 +104,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     setVerificationUrl(null);
     setPassword('');
     setConfirmPassword('');
+    if (newMode !== 'onboarding') {
+      setDnsChallenge(null);
+    }
   };
 
   // Submit Handler
@@ -218,12 +226,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           });
           setSuccess(res.message || 'Company workspace and administrator account registered. Please verify your email to activate.');
           if (res.dns_challenge_token && res.official_domain) {
-            setDnsChallenge({ domain: res.official_domain, token: res.dns_challenge_token });
+            setDnsChallenge({
+              domain: res.official_domain,
+              token: res.dns_challenge_token,
+              isReservedDemo: Boolean(res.is_reserved_demo_domain),
+            });
           }
           if (res.verification_url) {
             setVerificationUrl(res.verification_url);
           }
-          setMode('signin');
+          setMode('onboarding');
           setPassword('');
           setConfirmPassword('');
         }
@@ -377,11 +389,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               type="button"
               id="tab-signin"
               onClick={() => resetFormState('signin')}
-              className={`flex-1 py-2.5 text-xs font-bold rounded-lg transition-all ${
-                mode === 'signin'
+              className={`flex-1 py-2.5 text-xs font-bold rounded-lg transition-all ${mode === 'signin'
                   ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
                   : 'text-slate-400 hover:text-slate-200'
-              }`}
+                }`}
             >
               Sign In
             </button>
@@ -389,303 +400,353 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               type="button"
               id="tab-register-company"
               onClick={() => resetFormState('register_company')}
-              className={`flex-1 py-2.5 text-xs font-bold rounded-lg transition-all ${
-                mode === 'register_company'
+              className={`flex-1 py-2.5 text-xs font-bold rounded-lg transition-all ${mode === 'register_company'
                   ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
                   : 'text-slate-400 hover:text-slate-200'
-              }`}
+                }`}
             >
               {inviteToken ? 'Accept Invitation' : 'Register Company'}
             </button>
           </div>
         )}
 
-        {/* Form Fields */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {dnsChallenge && (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
-              <div className="font-semibold">Domain Ownership DNS TXT Verification</div>
-              <div>Add TXT record at <code className="text-emerald-300">_opspilot-verify.{dnsChallenge.domain}</code>:</div>
-              <div className="font-mono break-all bg-slate-950 p-1.5 rounded text-emerald-300">{dnsChallenge.token}</div>
-            </div>
-          )}
-          {mode === 'mfa' && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Authenticator Code (6 digits) or Recovery Code
-              </label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id="input-mfa-code"
-                  type="text"
-                  required
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="123456 or ABCD-1234"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                />
+        {/* Organization Onboarding & Verification Status View */}
+        {mode === 'onboarding' && (
+          <div className="space-y-4 mb-6">
+            <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3 text-xs">
+              <div className="font-semibold text-white text-sm">Organization Onboarding Checklist</div>
+              <div className="flex items-center justify-between text-emerald-300">
+                <span>1. Organization &amp; Admin Registered</span>
+                <span className="font-mono uppercase">Completed</span>
+              </div>
+              <div className="flex items-center justify-between text-amber-300">
+                <span>2. Administrator Email Verification</span>
+                <span className="font-mono uppercase">Pending</span>
+              </div>
+              <div className="flex items-center justify-between text-amber-300">
+                <span>3. Domain Ownership (DNS TXT)</span>
+                <span className="font-mono uppercase">Pending</span>
+              </div>
+              <div className="flex items-center justify-between text-slate-400">
+                <span>4. Organization Activation</span>
+                <span className="font-mono uppercase">Awaiting Steps 2 &amp; 3</span>
               </div>
             </div>
-          )}
-          {/* ========================================================= */}
-          {/* REGISTER COMPANY FORM FIELDS                              */}
-          {/* ========================================================= */}
-          {mode === 'register_company' && !inviteToken && (
-            <>
-              {/* Company Name */}
+
+            {dnsChallenge && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1.5">
+                <div className="font-semibold">DNS TXT Verification Challenge</div>
+                <div>Host: <code className="text-emerald-300">_opspilot-verify.{dnsChallenge.domain}</code></div>
+                <div className="font-mono break-all bg-slate-950 p-1.5 rounded text-emerald-300">{dnsChallenge.token}</div>
+                {isDevOrDemo && dnsChallenge.isReservedDemo && (
+                  <p className="text-amber-300/90 pt-1">
+                    Dev/Demo tip: After verifying your email and signing in, open <strong>Company Management</strong> to publish this challenge to Simulated DNS.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2">
+              {isDevOrDemo && (
+                <Link
+                  to="/dev-inbox"
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold text-center"
+                >
+                  Open Local Verification Inbox
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => resetFormState('signin')}
+                className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700"
+              >
+                Return to Sign In
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Form Fields */}
+        {mode !== 'onboarding' && (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === 'mfa' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Company Name <span className="text-emerald-400">*</span>
+                  Authenticator Code (6 digits) or Recovery Code
                 </label>
                 <div className="relative">
-                  <Building2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
-                    id="input-company-name"
+                    id="input-mfa-code"
                     type="text"
                     required
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="Acme Global Corporation"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="123456 or ABCD-1234"
                     className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
                   />
                 </div>
               </div>
-
-              {/* Company Email */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Company Email
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="input-company-email"
-                    type="email"
-                    value={companyEmail}
-                    onChange={(e) => setCompanyEmail(e.target.value)}
-                    placeholder="contact@acmeglobal.corp"
-                    className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Optional Website & Industry */}
-              <div className="grid grid-cols-2 gap-3">
+            )}
+            {/* ========================================================= */}
+            {/* REGISTER COMPANY FORM FIELDS                              */}
+            {/* ========================================================= */}
+            {mode === 'register_company' && !inviteToken && (
+              <>
+                {/* Company Name */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Company Website (Optional)
+                    Company Name <span className="text-emerald-400">*</span>
                   </label>
                   <div className="relative">
-                    <Globe className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Building2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
-                      id="input-company-website"
-                      type="url"
-                      value={companyWebsite}
-                      onChange={(e) => setCompanyWebsite(e.target.value)}
-                      placeholder="https://acme.com"
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                      id="input-company-name"
+                      type="text"
+                      required
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      placeholder="Acme Global Corporation"
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
+                {/* Company Email */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Industry (Optional)
+                    Company Email
                   </label>
                   <div className="relative">
-                    <Briefcase className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <select
-                      id="select-industry"
-                      value={industry}
-                      onChange={(e) => setIndustry(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                    >
-                      <option value="">Select industry</option>
-                      <option value="Cloud & DevOps">Cloud & DevOps</option>
-                      <option value="FinTech & Banking">FinTech & Banking</option>
-                      <option value="Enterprise SaaS">Enterprise SaaS</option>
-                      <option value="Healthcare & Life Sciences">Healthcare & Life Sciences</option>
-                      <option value="E-Commerce & Retail">E-Commerce & Retail</option>
-                      <option value="Other">Other</option>
-                    </select>
+                    <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="input-company-email"
+                      type="email"
+                      value={companyEmail}
+                      onChange={(e) => setCompanyEmail(e.target.value)}
+                      placeholder="contact@acmeglobal.corp"
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                    />
                   </div>
                 </div>
-              </div>
 
-              {/* Divider between Company and Initial Admin */}
-              <div className="pt-2 border-t border-slate-800/80">
-                <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider font-mono">
-                  Initial Administrator Account
-                </span>
-              </div>
-            </>
-          )}
+                {/* Optional Website & Industry */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Company Website (Optional)
+                    </label>
+                    <div className="relative">
+                      <Globe className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="input-company-website"
+                        type="url"
+                        value={companyWebsite}
+                        onChange={(e) => setCompanyWebsite(e.target.value)}
+                        placeholder="https://acme.com"
+                        className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
 
-          {/* Full Name (for Register Company or Invitation) */}
-          {mode === 'register_company' && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                {inviteToken ? 'Full Name' : 'Admin Full Name'} <span className="text-emerald-400">*</span>
-              </label>
-              <div className="relative">
-                <UserIcon className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id={inviteToken ? "input-employee-name" : "input-admin-name"}
-                  type="text"
-                  required
-                  value={adminFullName}
-                  onChange={(e) => setAdminFullName(e.target.value)}
-                  placeholder={inviteToken ? "Alex Mercer" : "Sarah Connor"}
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Industry (Optional)
+                    </label>
+                    <div className="relative">
+                      <Briefcase className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <select
+                        id="select-industry"
+                        value={industry}
+                        onChange={(e) => setIndustry(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                      >
+                        <option value="">Select industry</option>
+                        <option value="Cloud & DevOps">Cloud & DevOps</option>
+                        <option value="FinTech & Banking">FinTech & Banking</option>
+                        <option value="Enterprise SaaS">Enterprise SaaS</option>
+                        <option value="Healthcare & Life Sciences">Healthcare & Life Sciences</option>
+                        <option value="E-Commerce & Retail">E-Commerce & Retail</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
 
-          {/* Email Address (Sign In, Register Company, Forgot Password) - omitted if invitation token */}
-          {mode !== 'reset' && !inviteToken && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                {mode === 'register_company' ? (
-                  <>Admin Email <span className="text-emerald-400">*</span></>
-                ) : (
-                  'Email Address'
-                )}
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id={mode === 'register_company' ? 'input-admin-email' : 'input-login-email'}
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@company.corp"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Password Field (for signin, register_company, reset) */}
-          {mode !== 'forgot' && (
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-semibold text-slate-300">
-                  {mode === 'register_company' ? (
-                    inviteToken ? <>Create Password <span className="text-emerald-400">*</span></> : <>Admin Password <span className="text-emerald-400">*</span></>
-                  ) : mode === 'reset' ? (
-                    'New Password'
-                  ) : (
-                    'Password'
-                  )}
-                </label>
-                {mode === 'signin' && (
-                  <button
-                    type="button"
-                    id="btn-forgot-password"
-                    onClick={() => resetFormState('forgot')}
-                    className="text-[11px] text-emerald-400 hover:text-emerald-300 underline"
-                  >
-                    Forgot Password?
-                  </button>
-                )}
-              </div>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id={mode === 'register_company' ? 'input-admin-password' : 'input-login-password'}
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {mode !== 'signin' && (
-                <p className="text-[10px] text-slate-400 mt-1">Must be at least 8 characters.</p>
-              )}
-            </div>
-          )}
-
-          {/* Confirm Password (for register_company and reset) */}
-          {(mode === 'register_company' || mode === 'reset') && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Confirm Password <span className="text-emerald-400">*</span>
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id={mode === 'register_company' ? 'input-admin-confirm-password' : 'input-confirm-password'}
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
-                >
-                  {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Reset Token Input if mode is reset */}
-          {mode === 'reset' && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Reset Security Token</label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id="input-reset-token"
-                  type="text"
-                  required
-                  value={resetToken}
-                  onChange={(e) => setResetToken(e.target.value)}
-                  placeholder="Paste reset token here"
-                  className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white font-mono placeholder-slate-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Submit Action Button */}
-          <button
-            id="btn-submit-auth"
-            type="submit"
-            disabled={isLoading}
-            className="w-full mt-3 flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-bold text-xs bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition-all shadow-lg shadow-emerald-500/20 disabled:opacity-50"
-          >
-            {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <>
-                <span>
-                  {mode === 'signin' && 'Sign In to OpsPilot'}
-                  {mode === 'register_company' && (inviteToken ? 'Activate Account & Join Workspace' : 'Create Company Account')}
-                  {mode === 'forgot' && 'Send Password Reset Instructions'}
-                  {mode === 'reset' && 'Update Account Password'}
-                </span>
-                <ArrowRight className="w-4 h-4" />
+                {/* Divider between Company and Initial Admin */}
+                <div className="pt-2 border-t border-slate-800/80">
+                  <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider font-mono">
+                    Initial Administrator Account
+                  </span>
+                </div>
               </>
             )}
-          </button>
-        </form>
+
+            {/* Full Name (for Register Company or Invitation) */}
+            {mode === 'register_company' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  {inviteToken ? 'Full Name' : 'Admin Full Name'} <span className="text-emerald-400">*</span>
+                </label>
+                <div className="relative">
+                  <UserIcon className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id={inviteToken ? "input-employee-name" : "input-admin-name"}
+                    type="text"
+                    required
+                    value={adminFullName}
+                    onChange={(e) => setAdminFullName(e.target.value)}
+                    placeholder={inviteToken ? "Alex Mercer" : "Sarah Connor"}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Email Address (Sign In, Register Company, Forgot Password) - omitted if invitation token */}
+            {mode !== 'reset' && !inviteToken && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  {mode === 'register_company' ? (
+                    <>Admin Email <span className="text-emerald-400">*</span></>
+                  ) : (
+                    'Email Address'
+                  )}
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id={mode === 'register_company' ? 'input-admin-email' : 'input-login-email'}
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="admin@company.corp"
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Password Field (for signin, register_company, reset) */}
+            {mode !== 'forgot' && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-300">
+                    {mode === 'register_company' ? (
+                      inviteToken ? <>Create Password <span className="text-emerald-400">*</span></> : <>Admin Password <span className="text-emerald-400">*</span></>
+                    ) : mode === 'reset' ? (
+                      'New Password'
+                    ) : (
+                      'Password'
+                    )}
+                  </label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      id="btn-forgot-password"
+                      onClick={() => resetFormState('forgot')}
+                      className="text-[11px] text-emerald-400 hover:text-emerald-300 underline"
+                    >
+                      Forgot Password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id={mode === 'register_company' ? 'input-admin-password' : 'input-login-password'}
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {mode !== 'signin' && (
+                  <p className="text-[10px] text-slate-400 mt-1">Must be at least 8 characters.</p>
+                )}
+              </div>
+            )}
+
+            {/* Confirm Password (for register_company and reset) */}
+            {(mode === 'register_company' || mode === 'reset') && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Confirm Password <span className="text-emerald-400">*</span>
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id={mode === 'register_company' ? 'input-admin-confirm-password' : 'input-confirm-password'}
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Reset Token Input if mode is reset */}
+            {mode === 'reset' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Reset Security Token</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="input-reset-token"
+                    type="text"
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Paste reset token here"
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white font-mono placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Submit Action Button */}
+            <button
+              id="btn-submit-auth"
+              type="submit"
+              disabled={isLoading}
+              className="w-full mt-3 flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-bold text-xs bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition-all shadow-lg shadow-emerald-500/20 disabled:opacity-50"
+            >
+              {isLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <span>
+                    {mode === 'signin' && 'Sign In to OpsPilot'}
+                    {mode === 'register_company' && (inviteToken ? 'Activate Account & Join Workspace' : 'Create Company Account')}
+                    {mode === 'forgot' && 'Send Password Reset Instructions'}
+                    {mode === 'reset' && 'Update Account Password'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+        )}
 
         {/* Bottom Switcher Links */}
         <div className="mt-6 pt-5 border-t border-slate-800/80 text-center text-xs text-slate-400">

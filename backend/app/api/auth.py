@@ -34,7 +34,7 @@ from app.core.totp import (
     generate_recovery_codes,
     hash_recovery_code,
 )
-from app.services.dns_verification import normalize_domain, generate_dns_challenge_token
+from app.services.dns_verification import normalize_domain, generate_dns_challenge_token, is_reserved_demo_domain
 from app.models.models import (
     User,
     Workspace,
@@ -504,6 +504,7 @@ async def register_company(payload: RegisterCompanyRequest, db: AsyncSession = D
         "workspace_id": company_ws.id,
         "admin_user_id": admin_user.id,
         "official_domain": official_domain,
+        "is_reserved_demo_domain": is_reserved_demo_domain(official_domain),
         "verification_status": "pending",
         "dns_challenge_token": dns_challenge if official_domain else None,
     }

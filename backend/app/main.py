@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.db import init_system_db, check_db_health
 from app.core.logging_config import setup_structured_logging, request_id_var
-from app.api import auth, dashboard, chat, approvals, integrations, audit, github_ops, company
+from app.api import auth, dashboard, chat, approvals, integrations, audit, github_ops, company, dev_inbox
 
 setup_structured_logging(settings.LOG_LEVEL)
 logger = logging.getLogger("opspilot.main")
@@ -126,6 +126,7 @@ app.include_router(integrations.router, prefix="/api")
 app.include_router(audit.router, prefix="/api")
 app.include_router(github_ops.router, prefix="/api")
 app.include_router(company.router, prefix="/api")
+app.include_router(dev_inbox.router, prefix="/api")
 
 @app.get("/health")
 async def health_check():

@@ -1,9 +1,9 @@
 import axios from 'axios';
-import { 
-  DashboardStats, 
-  ApprovalRequest, 
-  Integration, 
-  AuditLog, 
+import {
+  DashboardStats,
+  ApprovalRequest,
+  Integration,
+  AuditLog,
   User,
   GitHubAccount,
   GitHubRepository,
@@ -105,6 +105,7 @@ export const api = {
     workspace_id: string;
     admin_user_id: string;
     official_domain?: string;
+    is_reserved_demo_domain?: boolean;
     verification_status?: string;
     dns_challenge_token?: string;
     verification_token?: string;
@@ -238,6 +239,33 @@ export const api = {
   },
   manualVerifyOrg: async (justification?: string) => {
     const res = await apiClient.post('/company/verification/manual-verify', { justification });
+    return res.data;
+  },
+
+  // Development / Demo Verification Helpers (404 in production)
+  getDevEnvironment: async (): Promise<{
+    environment: string;
+    is_dev_or_demo: boolean;
+    email_provider: string;
+    dns_provider: string;
+  }> => {
+    const res = await apiClient.get('/dev/environment');
+    return res.data;
+  },
+  getDevInbox: async (email?: string) => {
+    const res = await apiClient.get('/dev/inbox', { params: email ? { email } : undefined });
+    return res.data;
+  },
+  markDevInboxRead: async (messageId: string) => {
+    const res = await apiClient.post(`/dev/inbox/${messageId}/read`);
+    return res.data;
+  },
+  clearDevInbox: async () => {
+    const res = await apiClient.delete('/dev/inbox');
+    return res.data;
+  },
+  publishDevDns: async (domain: string, challenge_token: string) => {
+    const res = await apiClient.post('/dev/dns/publish', { domain, challenge_token });
     return res.data;
   },
 

@@ -440,6 +440,7 @@ export interface OrganizationDomainItem {
   verification_method: string;
   dns_challenge_token?: string | null;
   txt_record_host: string;
+  is_reserved_demo_domain?: boolean;
   verified_at?: string | null;
 }
 

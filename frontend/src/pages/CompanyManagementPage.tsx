@@ -45,6 +45,7 @@ export const CompanyManagementPage: React.FC<CompanyManagementPageProps> = ({ cu
   const [orgVerification, setOrgVerification] = useState<{
     verification_status: string;
     official_domain?: string | null;
+    dns_provider?: string;
     domains: OrganizationDomainItem[];
   } | null>(null);
   const [sessions, setSessions] = useState<AuthSessionItem[]>([]);
@@ -241,6 +242,19 @@ export const CompanyManagementPage: React.FC<CompanyManagementPageProps> = ({ cu
       await fetchData();
     } catch (err: any) {
       setErrorMsg(err.response?.data?.detail || err.message || 'DNS TXT verification failed.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handlePublishSimulatedDns = async (domain: string, challengeToken: string) => {
+    setActionLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.publishDevDns(domain, challengeToken);
+      setSuccessMsg(res.message || 'Published DNS TXT challenge to simulated dev DNS.');
+    } catch (err: any) {
+      setErrorMsg(err.response?.data?.detail || err.message || 'Failed to publish simulated DNS.');
     } finally {
       setActionLoading(false);
     }
@@ -517,9 +531,21 @@ export const CompanyManagementPage: React.FC<CompanyManagementPageProps> = ({ cu
                     </span>
                   </div>
                   {dom.dns_challenge_token && dom.verification_status !== 'verified' && (
-                    <div className="text-slate-400">
-                      TXT Host: <code className="text-sky-300">{dom.txt_record_host}</code><br />
-                      Value: <code className="text-emerald-300 break-all">{dom.dns_challenge_token}</code>
+                    <div className="text-slate-400 space-y-1.5">
+                      <div>
+                        TXT Host: <code className="text-sky-300">{dom.txt_record_host}</code><br />
+                        Value: <code className="text-emerald-300 break-all">{dom.dns_challenge_token}</code>
+                      </div>
+                      {orgVerification.dns_provider === 'simulated' && dom.is_reserved_demo_domain && (
+                        <button
+                          type="button"
+                          onClick={() => handlePublishSimulatedDns(dom.domain, dom.dns_challenge_token!)}
+                          disabled={actionLoading}
+                          className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/30 font-semibold"
+                        >
+                          [Dev/Demo] Publish to Simulated DNS
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

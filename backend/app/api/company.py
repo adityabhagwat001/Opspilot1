@@ -39,6 +39,7 @@ from app.services.dns_verification import (
     normalize_domain,
     generate_dns_challenge_token,
     verify_dns_txt_challenge,
+    is_reserved_demo_domain,
 )
 from app.services.email_service import send_invitation_email
 from app.auth.deps import get_current_user, require_role, get_current_workspace_member
@@ -538,6 +539,7 @@ async def get_organization_verification(
         "official_domain": getattr(ws, "official_domain", None),
         "admin_authority_verified": getattr(ws, "admin_authority_verified", False),
         "admin_email_verified": user.is_verified,
+        "dns_provider": settings.effective_dns_provider,
         "domains": [
             {
                 "id": d.id,
@@ -546,6 +548,7 @@ async def get_organization_verification(
                 "verification_method": d.verification_method,
                 "dns_challenge_token": d.dns_challenge_token,
                 "txt_record_host": f"_opspilot-verify.{d.domain}",
+                "is_reserved_demo_domain": is_reserved_demo_domain(d.domain),
                 "verified_at": d.verified_at.isoformat() + "Z" if d.verified_at else None,
             }
             for d in domains
